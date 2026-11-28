@@ -38,13 +38,27 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
+    // Release signing comes from the environment only (CI secrets / your shell); never from the repo.
+    // Without YOUVEGOTMAIL_KEYSTORE_PATH the release build is signed as before (or unsigned).
+    val uploadKsPath = System.getenv("YOUVEGOTMAIL_KEYSTORE_PATH")
+    signingConfigs {
+        if (!uploadKsPath.isNullOrBlank()) {
+            create("upload") {
+                storeFile = file(uploadKsPath)
+                storePassword = System.getenv("YOUVEGOTMAIL_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("YOUVEGOTMAIL_KEY_ALIAS")
+                keyPassword = System.getenv("YOUVEGOTMAIL_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Sideloadable release builds out of CI; a store build replaces this with a real key.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
 
