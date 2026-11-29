@@ -1,0 +1,45 @@
+Your mail travels between your phone and your own mail provider. There is no You've got Mail server, no account with us, no ads and no analytics code of ours. If you add your own cloud AI key, only the text you allow goes to that provider.
+
+You've got Mail is an email app for Android. Type your address and it looks up the servers, or enter them yourself. It reads mail over IMAP, POP3 or JMAP and sends over SMTP. Yahoo and iCloud need an app password; the app shows the steps.
+
+HOME
+Home is a sentence: "You've got 12 new mail on all accounts since yesterday". The inbox choice and the time window are controls. Under it are tabs such as Replies, Tickets and OTP, and a list of one-line summaries of who wants what. Without a model, a summary is picked from the message itself. A button reads the list aloud.
+
+SELECT AND SEARCH
+• Long-press to select, keep holding and drag to sweep a range
+• Select everything that matches a search, not only the rows on screen
+• Selection rules add to, trim or invert a selection by query
+• One query language (from:, subject:, has:, is:, older_than: and more) for search, saved views, home tabs and rules
+• Search the server for mail older than the phone keeps
+
+RULES
+Rules run on new mail, on a schedule or on demand. They can archive, label, move, snooze, mute, pin, change how a message notifies you, forward it or reply automatically. Describe a rule in a sentence and a model writes it for you to check. Export rules as Sieve. A rule that forwards or replies sends mail from your account without asking each time, so read it before you save it.
+
+THE REST OF A MAIL APP
+• Conversations, folders and labels, move, star, snooze, pin, mute, report spam, delete
+• Undo for actions, undo send, send later
+• A nudge if nobody replies by a time you choose
+• Aliases and a signature per account
+• Attachments in and out, open and share, save to Downloads
+• Open and save .eml files, show the original message
+• Unsubscribe from a mailing list from the message menu
+• mailto: links and the share sheet open the composer
+• Notifications set per tab, with quiet hours, a copy button for codes, and archive, mark read and reply actions
+• Keyboard shortcuts
+
+READING SAFELY
+HTML mail is shown with JavaScript off. Images that look like tracking pixels are removed. Other remote images wait for your tap unless you turn them on in Settings. A warning appears when a message failed the sender's own verification.
+
+AI: THE PHONE FIRST
+• Gemini Nano on phones that have it, through Google's AICore
+• A Gemma model you download from Settings (about 555 MB, from Hugging Face, which asks for a free token and a licence you accept there). It is not part of the app and you can delete it
+• Your own key with Anthropic, OpenAI, Google Gemini, Mistral, Groq, OpenRouter, DeepSeek, xAI, Together, or any OpenAI-compatible server such as Ollama or LM Studio on your computer
+
+Models can summarise, sort mail into tabs, suggest quick replies, draft, rewrite, translate, pull out dates and tasks, write a rule from a sentence, answer a question about your mail with its sources, and speak a short briefing.
+
+A cloud model is off until you add a key. You choose which tasks it may do. By default only drafting, rewriting, translation, search and rule writing are allowed; summaries, sorting, extraction and the briefing stay on the phone. By default a cloud model is used only when no model on the phone can do the task. Before sending, email addresses, phone numbers, card numbers, IBANs, codes and the query part of links are swapped for placeholders and restored in the answer. Translate sends the message you are reading. Every line a model writes is marked as written on this phone or by a cloud model.
+
+YOUR PASSWORDS AND KEYS
+Passwords, tokens and API keys are encrypted with a key held in the Android Keystore. Android cloud backup and device transfer are turned off for the app.
+
+Made by A System of Cells. Not affiliated with any mail or AI provider named here.
