@@ -35,6 +35,14 @@ class Intelligence(
 
     fun invalidate() = probes.clear()
 
+    /** The person's current rules, for callers that must apply them to what they show a model. */
+    fun policy(): AiSettings = settings()
+
+    /** Count what an off-device call used against the daily budget. */
+    fun recordUsage(engine: LlmEngine, response: LlmResponse) { if (!engine.onDevice) ledger.record(response.inputTokens + response.outputTokens) }
+
+    fun overBudget(): Boolean = settings().dailyCloudTokens != 0L && ledger.used() >= settings().dailyCloudTokens
+
     /** Engines that may run [task] on mail of [sensitivity], in the order they should be tried. */
     suspend fun plan(task: AiTask, sensitivity: Sensitivity = Sensitivity.NONE): List<LlmEngine> {
         val s = settings()
@@ -42,8 +50,10 @@ class Intelligence(
         val local = if (s.onDeviceEnabled) all.filter { it.onDevice && ready(it) } else emptyList()
         val cloudAllowed = s.cloudEngineId != null &&
             task in s.cloudTasks &&
-            (sensitivity.category == null || sensitivity.category !in s.neverCloudCategories) &&
-            (sensitivity.accountId == null || sensitivity.accountId !in s.neverCloudAccounts) &&
+            sensitivity.all().all { part ->
+                (part.category == null || part.category !in s.neverCloudCategories) &&
+                    (part.accountId == null || part.accountId !in s.neverCloudAccounts)
+            } &&
             (s.dailyCloudTokens == 0L || ledger.used() < s.dailyCloudTokens)
         val cloud = if (cloudAllowed) all.filter { !it.onDevice && it.id == s.cloudEngineId && ready(it) } else emptyList()
         return if (s.preferOnDevice) local + cloud else cloud + local

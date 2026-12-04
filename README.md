@@ -71,6 +71,13 @@ provenance mark — a filled radium disc for *this phone*, a hollow cyan ring fo
 the Claude API's **server-side refusal fallback** (`server-side-fallback-2026-07-01`), so a refused
 answer is retried on a fallback model by the API rather than failing.
 
+## Moving around, finding, attaching, and speed
+
+- **Section switcher.** The hamburger opens a card stack: a compact label list on the left follows a vertical pager of gradient cards. Four levels: *Home* (how much mail you've got), *All accounts* (Inbox, Outbox, Sent, Drafts, Trash, Spam…), *Views* (your saved searches) and *Accounts* — pick one to drill into its own folders.
+- **Search.** One grammar for everything (typed or natural language). Typeahead completes operators, people, folders, categories and dates; results show the matching snippet with the hit in bold; "Refine" chips are facets (sender, year, category, has files, unread) computed from the current results.
+- **Attach by asking.** In compose, the mail icon opens a live search ("the conversation with Priya about the lease in March"). Attach the messages as `.eml`, quote them, or hand them to the writing assistant as background (sensitivity checks still apply). A just-taken screenshot or copied clipboard content is offered as a one-tap suggestion; the clipboard is only peeked at (type and age) until you accept, and screenshots need the optional photo permission (Play review may ask you to justify `READ_MEDIA_IMAGES`; the feature is off until you opt in).
+- **Speed.** `PerfTest` seeds 100,000 messages and enforces budgets. Typical times on a JVM dev machine: list a folder ≈ 5 ms, 1,500 rows ≈ 19 ms, FTS word search ≈ 55 ms, natural language ≈ 1.5 ms. Totals are counted after the rows appear, so lists never wait on counting. Startup builds the database off the main thread, and a hand-written baseline profile is included (not measured on a device). Run `./gradlew :mail-core:test -Dmail.perf.n=100000`.
+
 ## Architecture
 
 ```
@@ -93,6 +100,8 @@ answer is retried on a fallback model by the API rather than failing.
   intel/      heuristic categoriser, summariser, OTP extractor, structured data
   digest/     the home sentence and its tabs
 :mail-ai     pure JVM — the intelligence router, prompts, BYOK engines, redaction, budget
+  :ondevice-runtime  Android library: the MediaPipe-backed local model engine (only place MediaPipe is used)
+  :ondevice          Play on-demand module that carries :ondevice-runtime (with -PsplitOnDevice=true)
 :app         Android: Compose UI in Hyle's material language on cell-shell's spatial shell,
              WorkManager jobs, push service, notifications, Keystore, OAuth, on-device engines
 ```
@@ -155,10 +164,19 @@ Application and Activity; CI uploads the screens and the debug APK. Robolectric 
 runtime from Maven Central on first run; behind a proxy or mirror, set `ROBOLECTRIC_REPO` to a Maven
 repository URL that serves it.
 
-No model weights are in the APK. What remains of its size (about 66 MB, arm64 only; debug builds
-also carry x86_64 for emulators) is the MediaPipe runtime (27 MB), bundled SQLite and the code.
-Translation goes through whichever model is available (downloaded, Gemini Nano, or your cloud key)
-rather than ML Kit Translate, whose 17 MB native library cannot be downloaded separately.
+No model weights are in the app. Nor, in Play builds, is the runtime that executes them.
+
+- **Play bundle** (`./gradlew -PsplitOnDevice=true :app:bundleRelease`): MediaPipe's runtime (27 MB
+  of native code) is the on-demand feature module `:ondevice`. The base install is about 40 MB
+  uncompressed (arm64); Settings → Intelligence asks Play for the module the first time a local
+  model is downloaded. CI builds this bundle and checks the runtime is not in the base module.
+- **Every other build** (`assembleDebug`/`assembleRelease`, sideloads, emulators) carries the
+  runtime in the base app, about 66 MB for release, so it just works without Play.
+
+The app never links MediaPipe: `:ondevice-runtime` holds the engine, and the base app finds it by
+name through the `LocalEngineFactory` interface in `:mail-ai`. Translation goes through whichever
+model is available (downloaded, Gemini Nano, or your cloud key) rather than ML Kit Translate,
+whose native library cannot be downloaded separately.
 
 **Why these versions.** The constellation pins Kotlin 2.1, which fixes two choices: ML Kit's Prompt
 API is at `1.0.0-beta2` (later betas need Kotlin 2.3+), and local models run on MediaPipe's LLM
@@ -182,3 +200,29 @@ added; feedback is opt-in and is always a message you see in full and send yours
 ## Typeface
 
 Hyle Grotesk Classic, under the SIL Open Font License (`FONT-LICENSE-HyleGroteskClassic.txt`).
+
+### Provider logos
+The strip on the add-account page uses vector marks for Gmail, iCloud, Outlook, Microsoft 365, AOL, Proton, Zoho, GMX, mail.com, Mail.ru, QQ, Orange, Naver, Tuta, HEY and AT&T, taken from the CC0 [Simple Icons](https://simpleicons.org) set. Brand names and logos belong to their owners. Providers without artwork yet (Yahoo, Fastmail, Yandex and others) show a coloured initial; drop a `provider_<id>.xml` vector into `res/drawable` to replace one.
+
+### Icons
+The interface icons are the supplied "You've got mail" set (Streamline, 48-unit grid, 3-unit strokes), compiled into `HyIcons` as vector paths: mail, mailbox, calendar, clock, image, settings, search, pen, share, send, plus, arrows, recycling (trash), reply (and forward, mirrored), info, alert, exclamation, exit and tools. Glyphs the set doesn't cover (star, archive, paperclip and so on) remain in the earlier Hyle-style drawing, with their stroke thinned to 1.5 so the weights match.
+
+### Tabs and the thread carousel
+Conversations, drafts and the outbox open in their own tabs along the foot of the screen (Inbox stays first). Tap to switch, tap the current tab's × or long-press any tab to close it; back from a tab's first page closes it. Opening the same message again switches to its tab. In a conversation, swipe sideways to move to the neighbouring threads of the list you came from (their edges peek in), and the thread's earlier messages are stacked above the page and below it as cards (details, share, reply, "See quoted text").
+
+### Splash
+There is one splash: the system window is plain navy (no icon), and the supplied artwork (`brand_splash.xml`, a vector, so sharp at any resolution) fades in over it for the first moments of a cold start.
+
+### The home assistant (agentic, local first)
+Home follows the supplied view: a black bar (back to Places, the assistant, Settings) over a white sheet with the headline sentence, tl;dr toggle, tabs and list. The sparkle in the bar opens the assistant: tell it what to do ("clear old newsletters", "what needs a reply?") or tap *Tidy up*. It looks through your mail with read-only tools (search, count, read), then lists **suggestions** — archive, mark read, star, snooze, label, draft a reply, make a rule — each ticked or unticked for you to review. Nothing happens until you press Apply; applied batches can be undone, drafts open in a tab and are never sent, rules open for review, and anything that trashes mail starts unticked.
+
+Models run in order: an on-device model first; if it can't produce valid steps, your own key — only if you allowed *the home assistant* in Settings → Intelligence, never shown mail in a protected category or account, and with identifiers redacted. Every engine starts a fresh run, so nothing a local model read is replayed to a cloud one. Now and then (at most every six hours, and only on this phone) it quietly looks through what's new and leaves its suggestions on Home as a link; switch that off with `assistantAuto`.
+
+### Search engineering around search-core
+Parsing, the evaluator, scoring, natural-language rewriting, relative dates and facets all come from the shared `search-core`; the mail layer adds what a store needs around it:
+- **Word breaking for every script.** search-core's `Segmenter` is the documented seam for scripts SQLite's tokenizer can't split (Chinese, Japanese, Thai, Lao, Khmer, Myanmar; Indic and pointed Arabic/Hebrew words it shatters). `IndexText` runs such text through it before indexing and rewrites query words the same way; the Android app injects the phone's own ICU breaker (`android.icu.text.BreakIterator`), which has the dictionaries the JDK lacks. Text in other scripts is indexed untouched, so snippets stay readable.
+- **A versioned index that rebuilds itself.** The index records its format (scheme + word-breaker). When that changes, the store marks it for a background rebuild, done a few hundred messages at a time with search working meanwhile; Settings → Search shows progress and offers Check (SQLite's integrity check), Rebuild and Compact (FTS5 merge).
+- **Recall.** HTML-only messages (most newsletters) are now indexed from their text, not just their preview.
+- **Did you mean.** When a search finds almost nothing, words that match no message are corrected against the index's own vocabulary (`fts5vocab`: one edit, two for long words, swaps of neighbouring letters count as one), so it knows names and jargon.
+- **Already there:** operators, boolean and regex, relative dates, relevance ranking with recency, typeahead, snippets, facets, saved views, server-side search for what isn't synced, query-backed select-all.
+Not done: text inside attachments (PDF, Office files) is not indexed; only attachment names are.

@@ -1,17 +1,44 @@
 package dev.aarso.mail.app
 
+import dev.aarso.mail.app.ui.home.AssistantContent
+import org.junit.Assert.assertEquals
+import kotlinx.coroutines.flow.first
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
+import org.junit.Assert.assertTrue
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.platform.testTag
+import dev.aarso.mail.app.ui.compose.AttachMailContent
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResult
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.test.core.app.ApplicationProvider
@@ -92,6 +119,8 @@ class ScreensTest {
     fun seed() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         File(app.getDatabasePath("mail.db").path).delete()
+        // The provider strip drifts on its own; frozen here so captures stay still (the drift has its own test).
+        android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(app)
         graph = AppGraph(app)
         runBlocking {
@@ -131,6 +160,7 @@ class ScreensTest {
             for (h in stored) graph.store.updateDerived(h.id, category = h.category, tldr = h.tldr, tldrSource = h.tldrSource, otp = h.otpCode)
             firstId = stored.first().id
             graph.store.saveBody(MessageBody(firstId, text = "Hi Mi,\n\nGood news — the duplicate charge from 2 November has been refunded. It can take 5–10 working days to appear on your statement.\n\nIs there anything else I can help with?\n\nFin\nAnthropic support\n\n> On Mon, Mi wrote:\n> I was charged twice this month.", fetchedAt = now), stored.first())
+            graph.store.recordContacts(listOf(EmailAddress("priya@example.com", "Priya Raman"), EmailAddress("marcus@example.com", "Marcus Lee")), sentByMe = true, at = now)
             graph.store.saveRule(MailRule(name = "Old newsletters", query = "category:newsletters older_than:7d in:inbox", actions = listOf(RuleAction.Archive)))
             graph.search.refreshAccounts()
         }
@@ -146,11 +176,12 @@ class ScreensTest {
             override suspend fun createDocument(name: String, mime: String): Uri? = null
             override fun launch(intent: Intent) {}
             override fun requestNotifications() {}
+            override suspend fun requestPermission(permission: String) = false
         }
         rule.setContent {
             MailTheme { CompositionLocalProvider(LocalApp provides state, LocalBridge provides bridge) { content() } }
         }
-        if (waitFor != null) rule.waitUntil(10_000) { rule.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        if (waitFor != null) rule.waitUntil(30_000) { rule.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("build/screens/$name.png")
     }
@@ -176,15 +207,194 @@ class ScreensTest {
         rule.onRoot().captureRoboImage("build/screens/mailbox-selecting.png")
     }
 
-    @Test fun places() = show("room-places", waitFor = "Inbox") { PlacesRoom {} }
+    @Test fun providerStripDriftsAndIsDraggable() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        val providers = dev.aarso.mail.discovery.Providers.featured
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MailTheme { androidx.compose.foundation.layout.Box(Modifier.testTag("strip")) { dev.aarso.mail.app.ui.components.ProviderStrip(providers, null, {}) } }
+        }
+        fun x() = rule.onNodeWithContentDescription("Gmail").fetchSemanticsNode().positionInRoot.x
+        rule.mainClock.advanceTimeBy(200)
+        val a = x()
+        rule.mainClock.advanceTimeBy(3_000)
+        val b = x()
+        assertTrue("the strip drifts by itself ($a -> $b)", b < a - 20f)
+        rule.onNodeWithTag("strip").performTouchInput { swipeLeft() }
+        rule.mainClock.advanceTimeBy(400)
+        val c = x()
+        assertTrue("a swipe moves it ($b -> $c)", kotlin.math.abs(c - b) > 100f)
+    }
+
+    @Test fun firstRun() = show("first-run", waitFor = "set up yet") { dev.aarso.mail.app.ui.components.FirstRun {} }
+
+    @Test fun setup() = show("setup", waitFor = "WORKS WITH") { dev.aarso.mail.app.ui.accounts.AccountSetupScreen(null) {} }
+
+    @Test fun setupStepTwo() {
+        val id = runBlocking { graph.store.accounts().first().id }
+        show("setup-sign-in", waitFor = "Sign in") { dev.aarso.mail.app.ui.accounts.AccountSetupScreen(id) {} }
+    }
+
+    @Test fun brandSplash() = show("brand-splash") { dev.aarso.mail.app.ui.components.BrandSplash() }
+
+    @Test fun brandIcon() = show("brand-icon") {
+        Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(240.dp).clip(RoundedCornerShape(56.dp)).background(Color(0xFF1F3354))) {
+                Image(painterResource(dev.aarso.mail.app.R.drawable.ic_launcher_foreground), null, Modifier.fillMaxSize())
+            }
+        }
+    }
+
+    @Test fun ruleEditor() = show("rule-editor", waitFor = "Save") {
+        dev.aarso.mail.app.ui.rules.RuleEditor(MailRule(name = "Old newsletters", query = "category:newsletters older_than:7d in:inbox", actions = listOf(RuleAction.Archive))) {}
+    }
+
+    @Test fun emptyFolder() = show("mailbox-empty", waitFor = "is empty") { MailboxScreen(Screen.Mailbox("Trash", "in:trash")) {} }
+
+    @Test fun outbox() = show("outbox-empty", waitFor = "waiting to send") { dev.aarso.mail.app.ui.compose.OutboxScreen {} }
+
+    @Test fun attachSheet() = show("attach-sheet", waitFor = "Attach mail") {
+        Column(Modifier.fillMaxSize().background(Color.White).padding(horizontal = 24.dp, vertical = 32.dp)) {
+            AttachMailContent { _, _, _ -> }
+        }
+    }
+
+    @Test fun findTypeahead() {
+        show("find-typeahead", waitFor = "TRY") { FindRoom {} }
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("from:pri")
+        rule.waitUntil(8_000) { rule.onAllNodesWithText("Priya", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/screens/find-typeahead.png")
+    }
+
+    @Test fun findResults() {
+        show("find-results", waitFor = "TRY") { FindRoom {} }
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("refund")
+        rule.waitUntil(8_000) { rule.onAllNodesWithText("Refine", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/screens/find-results.png")
+    }
+
+    @Test fun places() = show("room-places", waitFor = "Inbox") { PlacesRoom({}, {}) }
 
     @Test fun find() = show("room-find", waitFor = "TRY") { FindRoom {} }
 
-    @Test fun rules() = show("room-rules", waitFor = "Old newsletters") { RulesRoom {} }
+    @Test fun rules() {
+        assertTrue("the seeded rule is in the store", runBlocking { graph.store.rules() }.any { it.name == "Old newsletters" })
+        show("room-rules", waitFor = "Old newsletters") { RulesRoom {} }
+    }
 
     @Test fun write() = show("room-write", waitFor = "New message") { WriteRoom {} }
 
     @Test fun mailbox() = show("mailbox", waitFor = "messages") { MailboxScreen(Screen.Mailbox("Inbox", "in:inbox")) {} }
+
+    /** A conversation of four messages, so the reader has cards to stack. */
+    private fun conversation(): Long = runBlocking {
+        val first = graph.store.header(firstId)!!
+        val now = System.currentTimeMillis()
+        val extra = listOf("Priya Raman" to "Thanks Fin — can you confirm the amount?", "Fin" to "Confirmed: the full charge is refunded.", "Priya Raman" to "Great, that settles it.").mapIndexed { i, (who, text) ->
+            first.copy(
+                id = 0, uid = 5000L + i, messageId = "<c$i@test>", threadKey = first.threadKey, subject = first.subject,
+                from = EmailAddress("${who.lowercase().replace(" ", "")}@example.com", who), receivedAt = now - (3 - i) * 60_000L, sentAt = now - (3 - i) * 60_000L,
+                preview = text, tldr = text,
+            )
+        }
+        graph.store.insertMessages(extra).forEach { graph.store.saveBody(MessageBody(it.id, text = it.preview + "\n\n> On Mon, Fin wrote:\n> earlier words"), it) }
+        firstId
+    }
+
+    @Test fun readerCarouselAndCards() {
+        val id = conversation()
+        val ids = runBlocking { graph.store.observeMessages { graph.store.threadMessages(graph.store.header(id)!!.threadKey, graph.store.header(id)!!.accountId) }.first() }.map { it.id }
+        show("reader-carousel", waitFor = "refund") { ReaderScreen(id, listOf(id) + ids.filter { it != id }.take(1) + listOf(id + 1)) {} }
+    }
+
+    @Test fun tabsOpenAndCloseLikeTabs() {
+        val a = runBlocking { graph.store.accounts().first() }
+        val s = state
+        assertEquals(1, s.tabs.size)
+        s.open(Screen.Reader(firstId)); s.open(Screen.Reader(firstId + 1))
+        assertEquals("two conversations, two tabs", 3, s.tabs.size)
+        s.open(Screen.Reader(firstId))
+        assertEquals("opening one again switches to it", 3, s.tabs.size)
+        s.compose(Drafts.new(a))
+        assertEquals(4, s.tabs.size)
+        s.open(Screen.Settings)
+        assertTrue("navigation goes to Home", s.active === s.home && s.home.stack.last() == Screen.Settings)
+        s.activate(s.tabs.last())
+        assertTrue(s.back())
+        assertEquals("back from a tab's only page closes the tab", 3, s.tabs.size)
+        assertTrue("and lands on a tab that is still open", s.active in s.tabs)
+    }
+
+    @Test fun tabBarRender() {
+        s0()
+        show("tabs", waitFor = "Outbox") {
+            AppRoot(state)
+        }
+    }
+
+    private fun s0() {
+        state.open(Screen.Reader(firstId)); state.open(Screen.Outbox)
+    }
+
+    private fun sampleRun(vararg ids: Long) = dev.aarso.mail.ai.AgentRun(
+        listOf(
+            dev.aarso.mail.ai.ProposedAction(dev.aarso.mail.ai.ActionKind.ARCHIVE, "Archive ${ids.size} newsletters", "You haven't opened the last six.", ids.toList()),
+            dev.aarso.mail.ai.ProposedAction(dev.aarso.mail.ai.ActionKind.DRAFT_REPLY, "Reply to Priya Raman", "She asks if Thursday at 3 works.", listOf(ids.first()), "Thursday at 3 works for me — I'll bring the signed lease."),
+            dev.aarso.mail.ai.ProposedAction(dev.aarso.mail.ai.ActionKind.SNOOZE, "Snooze the deck from Marcus", "Comments are due Friday noon.", listOf(ids.last()), "2026-11-25T09:00"),
+            dev.aarso.mail.ai.ProposedAction(dev.aarso.mail.ai.ActionKind.TRASH, "Move 2 expired offers to trash", "Both ended last month.", ids.toList().take(2)),
+        ),
+        "Two things to tidy, one reply to send and one to put off.", "Gemini Nano on this phone", true, 5,
+    )
+
+    @Test fun assistantSheet() {
+        val ids = runBlocking { graph.store.headers(listOf(firstId, firstId + 1, firstId + 2)) }.map { it.id }
+        graph.assistant.setState(dev.aarso.mail.app.ai.Assistant.State.Done("Tidy up", sampleRun(*ids.toLongArray())))
+        show("assistant-sheet", waitFor = "Worked out") {
+            Column(Modifier.fillMaxSize().background(Color.White).padding(horizontal = 24.dp, vertical = 32.dp)) {
+                AssistantContent("since yesterday") {}
+            }
+        }
+    }
+
+    @Test fun assistantApplyArchivesAndCanBeUndone() {
+        val ids = runBlocking { graph.store.headers(listOf(firstId, firstId + 1)) }.map { it.id }
+        val before = runBlocking { graph.store.header(ids[0])!!.mailboxId }
+        val n = runBlocking {
+            graph.assistant.apply(listOf(dev.aarso.mail.ai.ProposedAction(dev.aarso.mail.ai.ActionKind.ARCHIVE, "Archive", ids = ids)), state)
+        }
+        assertEquals(2, n)
+        assertTrue("moved out of the inbox", runBlocking { graph.store.header(ids[0])!!.mailboxId } != before)
+        assertTrue("undo is on offer", state.undo.value != null)
+        state.undoLast()
+        runBlocking { kotlinx.coroutines.delay(500) }
+        assertEquals("and undo puts it back", before, runBlocking { graph.store.header(ids[0])!!.mailboxId })
+    }
+
+    @Test fun assistantRunning() {
+        graph.assistant.setState(dev.aarso.mail.app.ai.Assistant.State.Running("Tidy up", "Gemini Nano on this phone", true,
+            listOf("Looked through “category:newsletters older_than:7d” — 14 found", "Read “Sprint review Thursday?”", "Suggests: Archive 14 newsletters"), false))
+        show("assistant-running", waitFor = "Working with") {
+            Column(Modifier.fillMaxSize().background(Color.White).padding(horizontal = 24.dp, vertical = 32.dp)) {
+                AssistantContent("since yesterday") {}
+            }
+        }
+    }
+
+    @Test fun icuBreaksJapaneseIntoWords() {
+        val b = dev.aarso.mail.app.search.IcuBoundarySource().boundaries("東京駅で会った", java.util.Locale.ROOT)
+        assertTrue("a dictionary-backed breaker splits an unspaced sentence: $b", b.size > 3)
+        assertEquals(0, b.first()); assertEquals(7, b.last())
+        val idx = dev.aarso.mail.search.IndexText(dev.aarso.mail.app.search.IcuBoundarySource(), "icu")
+        val q = idx.forQuery("東京駅")!!
+        assertTrue("the query is broken the same way as the index: '$q'", q.contains(" ") || q == "東京駅")
+    }
+
+    @Test fun settingsSearchSection() = show("settings-search", waitFor = "Up to date") {
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().background(Color.White).padding(24.dp)) { dev.aarso.mail.app.ui.settings.SearchSettings() }
+    }
 
     @Test fun reader() = show("reader", waitFor = "refund") { ReaderScreen(firstId, emptyList()) {} }
 

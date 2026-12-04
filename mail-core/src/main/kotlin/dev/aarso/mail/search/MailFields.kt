@@ -7,12 +7,12 @@ import dev.aarso.mail.model.Flags
 import dev.aarso.mail.model.Mailbox
 import dev.aarso.mail.model.MailboxRole
 import dev.aarso.mail.model.MessageHeader
-import dev.aarso.search.EvalContext
-import dev.aarso.search.FacetField
-import dev.aarso.search.FacetValueKind
-import dev.aarso.search.FieldRegistry
-import dev.aarso.search.Op
-import dev.aarso.search.RelativeDate
+import com.asystemofcells.search.EvalContext
+import com.asystemofcells.search.FacetField
+import com.asystemofcells.search.FacetValueKind
+import com.asystemofcells.search.FieldRegistry
+import com.asystemofcells.search.Op
+import com.asystemofcells.search.RelativeDate
 import java.time.ZoneId
 
 /** One message as search sees it: the header, the folder it is in, its account, and (lazily) its text. */
@@ -47,6 +47,14 @@ abstract class MailFacet(
 class MailFields(
     private val zone: ZoneId = ZoneId.systemDefault(),
     private val accounts: () -> List<Account> = { emptyList() },
+    /**
+     * Whether any account keeps its folders as labels on one "All Mail" box (Gmail). Only then does
+     * `in:inbox` have to look at each message's label column; for everyone else the folder alone
+     * decides, and leaving the label test out lets counts and lists be answered from a narrow index
+     * without reading the rows.
+     */
+    private val labelFolders: () -> Boolean = { true },
+    private val indexText: IndexText = IndexText(),
 ) {
 
     private fun like(v: String) = "%" + v.lowercase().replace("%", "\\%").replace("_", "\\_") + "%"
@@ -132,7 +140,7 @@ class MailFields(
             return cmpText(op, text.lowercase().contains(value.lowercase()))
         }
         override fun sql(op: Op, value: String, ctx: EvalContext): SqlPart {
-            val p = SqlPart("m.id IN (SELECT rowid FROM message_fts WHERE message_fts MATCH ?)", listOf("body : " + ftsQuote(value) + "*"), exact = false)
+            val p = SqlPart("m.id IN (SELECT rowid FROM message_fts WHERE message_fts MATCH ?)", listOf("body : " + ftsQuote(indexText.forQuery(value) ?: value) + "*"), exact = false)
             return if (op == Op.NE) SqlPart("NOT (${p.sql})", p.args, false) else p
         }
     }
@@ -308,7 +316,7 @@ class MailFields(
                     val label = GMAIL_ROLE_LABELS[role]
                     when {
                         role == MailboxRole.ARCHIVE -> SqlPart("(mb.role = 'ARCHIVE' OR (mb.role = 'ALL' AND m.labels NOT LIKE ?))", listOf("%\u001F\\Inbox\u001F%"))
-                        label != null -> SqlPart("(mb.role = ? OR m.labels LIKE ?)", listOf(role.name, "%\u001F$label\u001F%"))
+                        label != null && labelFolders() -> SqlPart("(mb.role = ? OR m.labels LIKE ?)", listOf(role.name, "%\u001F$label\u001F%"))
                         else -> SqlPart("mb.role = ?", listOf(role.name))
                     }
                 }

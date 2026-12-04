@@ -44,15 +44,16 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import dev.aarso.cellshell.RoomEdge
-import dev.aarso.cellshell.ShakeToRefresh
-import dev.aarso.cellshell.SpatialShell
-import dev.aarso.cellshell.rememberSpatialController
+import com.asystemofcells.cellshell.RoomEdge
+import com.asystemofcells.cellshell.ShakeToRefresh
+import com.asystemofcells.cellshell.SpatialShell
+import com.asystemofcells.cellshell.rememberSpatialController
 import dev.aarso.mail.app.Drafts
 import dev.aarso.mail.app.ui.accounts.AccountSetupScreen
 import dev.aarso.mail.app.ui.compose.ComposeScreen
 import dev.aarso.mail.app.ui.compose.OutboxScreen
 import dev.aarso.mail.app.ui.compose.WriteRoom
+import dev.aarso.mail.app.ui.components.FirstRun
 import dev.aarso.mail.app.ui.components.Page
 import dev.aarso.mail.app.ui.components.TextAction
 import dev.aarso.mail.app.ui.components.bytes
@@ -92,10 +93,11 @@ fun AppRoot(app: AppState) {
         app.open(screen)
     }
 
-    val needsSetup = accounts.isEmpty() && !settings.onboarded
+    val needsSetup = accounts.isEmpty()
 
+    Column(Modifier.fillMaxSize().background(Palette.Field)) {
     Box(
-        Modifier.fillMaxSize().background(Palette.Field)
+        Modifier.weight(1f).fillMaxWidth().background(Palette.Field)
             .focusRequester(focus).focusable()
             .onPreviewKeyEvent { e ->
                 if (app.keyHandlers.lastOrNull()?.invoke(e) == true) return@onPreviewKeyEvent true
@@ -111,33 +113,36 @@ fun AppRoot(app: AppState) {
             },
     ) {
         if (needsSetup) {
-            Welcome { app.open(Screen.AccountSetup()) }
+            FirstRun { app.open(Screen.AccountSetup()) }
         } else {
             SpatialShell(
                 controller = shell,
                 accentColor = Palette.Accent,
                 scrimColor = Palette.Room,
                 cardColor = Palette.Field,
-                left = { PlacesRoom(::go) },
+                left = { PlacesRoom(::go, onHome = { shell.closeAll() }) },
                 right = { FindRoom(::go) },
                 top = { RulesRoom(::go) },
                 bottom = { WriteRoom(::go) },
-                home = { HomeScreen() },
+                home = { HomeScreen(onPlaces = { shell.open(RoomEdge.LEFT) }) },
             )
             ShakeToRefresh { app.scope.launch { g.sync.syncAll(inboxOnly = true) }; app.say("Checking for mail") }
         }
 
         // ---- pages over home ----
+        // Each tab keeps its own pages; switching back finds the scroll positions where they were left.
+        val saved = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
         val top = app.stack.lastOrNull()
+        val tabId = app.active.id
         AnimatedContent(
-            targetState = top,
+            targetState = tabId to top,
             transitionSpec = {
-                if (targetState is Screen.Compose) (slideInVertically(tween(260)) { it / 3 } + fadeIn(tween(200))) togetherWith fadeOut(tween(160))
+                if (targetState.second is Screen.Compose) (slideInVertically(tween(260)) { it / 3 } + fadeIn(tween(200))) togetherWith fadeOut(tween(160))
                 else (slideInHorizontally(tween(240)) { it / 4 } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(200)) { it / 6 } + fadeOut(tween(160)))
             },
             label = "pages",
-        ) { screen ->
-            if (screen != null) Box(Modifier.fillMaxSize().background(Palette.Field)) {
+        ) { (id, screen) ->
+            if (screen != null) saved.SaveableStateProvider("$id:${screen.hashCode()}") { Box(Modifier.fillMaxSize().background(Palette.Field)) {
                 when (screen) {
                     is Screen.Mailbox -> MailboxScreen(screen) { app.back() }
                     is Screen.Reader -> ReaderScreen(screen.messageId, screen.siblings) { app.back() }
@@ -149,7 +154,7 @@ fun AppRoot(app: AppState) {
                     is Screen.External -> ExternalMessage(screen) { app.back() }
                     Screen.Shortcuts -> Shortcuts { app.back() }
                 }
-            }
+            } }
         }
 
         BackHandler(enabled = app.stack.isNotEmpty() || shell.anyRoomVisible) {
@@ -157,6 +162,10 @@ fun AppRoot(app: AppState) {
         }
 
         Bars(app, Modifier.align(Alignment.BottomCenter))
+    }
+    if (!needsSetup && app.tabs.size > 1) {
+        dev.aarso.mail.app.ui.components.TabBar(app.tabs, app.active, onSelect = { app.activate(it) }, onClose = { app.closeTab(it) })
+    }
     }
 
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -190,23 +199,6 @@ private fun Bar(text: String, action: String?, onAction: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(Palette.RoomCard).padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = Type.body.copy(color = Palette.RoomInk), modifier = Modifier.weight(1f).padding(vertical = 8.dp), maxLines = 2)
         if (action != null) TextAction(action, Palette.Window, onAction)
-    }
-}
-
-/** First run: the sentence from home, before there is mail to count. */
-@Composable
-private fun Welcome(onAdd: () -> Unit) {
-    val m = dev.aarso.mail.app.ui.theme.LocalMetrics.current
-    Column(Modifier.fillMaxSize().background(Palette.Field).padding(horizontal = m.gutter).padding(top = 96.dp)) {
-        val style = Type.headline(m)
-        Text("You've got", style = style.copy(color = Palette.Ink))
-        Text("mail.", style = style.copy(color = Palette.Count))
-        Text("Every account,", style = style.copy(color = Palette.Ink))
-        Text("one sentence.", style = style.copy(color = Palette.Window))
-        Spacer(Modifier.padding(top = 32.dp))
-        Text("Gmail, iCloud, Outlook, Yahoo, Fastmail, Proton (via Bridge), and any IMAP, POP3 or JMAP server. Summaries are written on this phone when it can.", style = Type.body.copy(color = Palette.InkDim))
-        Spacer(Modifier.padding(top = 28.dp))
-        dev.aarso.mail.app.ui.components.SolidButton("Add an account", onAdd, background = Palette.Ink, ink = Palette.Field)
     }
 }
 

@@ -18,7 +18,7 @@ kotlin {
 
 dependencies {
     // The constellation's search engine: query grammar, facets, natural language, ranking.
-    api("dev.aarso:search-core:0.2.0")
+    api("com.asystemofcells:search-core:0.2.0")
     api(libs.kotlinx.coroutines.core)
     // KMP driver API (SQLiteDriver / SQLiteConnection / SQLiteStatement). The concrete driver is
     // injected: the bundled build on Android (for FTS5) and the bundled JVM build in tests.
@@ -35,4 +35,10 @@ dependencies {
 tasks.test {
     // The store's tests load the bundled SQLite natives; give them room.
     maxHeapSize = "1g"
+}
+
+// Performance runs are tuned from the command line: -Dmail.perf.n=250000, -Dmail.perf.experiments=true.
+tasks.test {
+    listOf("mail.perf.n", "mail.perf.experiments").forEach { k -> System.getProperty(k)?.let { systemProperty(k, it) } }
+    maxHeapSize = "2g"
 }

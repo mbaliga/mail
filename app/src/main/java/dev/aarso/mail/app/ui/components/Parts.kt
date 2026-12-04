@@ -66,8 +66,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.aarso.hyle.Provenance
-import dev.aarso.hyle.Pulse
+import com.asystemofcells.hyle.Provenance
+import com.asystemofcells.hyle.Pulse
 import dev.aarso.mail.app.ui.theme.LocalMetrics
 import dev.aarso.mail.app.ui.theme.Palette
 import dev.aarso.mail.app.ui.theme.Type
@@ -192,13 +192,21 @@ fun ListenFab(playing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifi
 
 /** The tl;dr switch from the reference: grey bar over light bar; inverted when showing raw subjects. */
 @Composable
-fun TldrToggle(on: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+fun TldrToggle(on: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, light: Boolean = false) {
     Canvas(
         modifier.size(40.dp).clickable(role = Role.Switch, onClick = onToggle)
             .semantics { contentDescription = if (on) "Showing summaries; show subjects" else "Showing subjects; show summaries" },
     ) {
         val w = size.width
         val bar = size.height * 0.16f
+        if (light) {
+            // On the white sheet: a pale rounded key with two bars, the lower one shorter when summaries are on.
+            drawRoundRect(Color(0xFFEDEDED), Offset(w * 0.06f, size.height * 0.1f), Size(w * 0.88f, size.height * 0.8f), androidx.compose.ui.geometry.CornerRadius(6f, 6f))
+            drawRoundRect(Color(0xFFD3D3D3), Offset(w * 0.06f, size.height * 0.1f), Size(w * 0.88f, size.height * 0.8f), androidx.compose.ui.geometry.CornerRadius(6f, 6f), style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+            drawRect(if (on) Color(0xFFFFFFFF) else Color(0xFFBDBDBD), Offset(w * 0.2f, size.height * 0.32f), Size(w * 0.6f, bar))
+            drawRect(if (on) Color(0xFFBDBDBD) else Color(0xFFFFFFFF), Offset(w * 0.2f, size.height * 0.56f), Size(w * (if (on) 0.38f else 0.6f), bar))
+            return@Canvas
+        }
         val top = if (on) Palette.ToggleTop else Palette.ToggleBottom
         val bottom = if (on) Palette.ToggleBottom else Palette.ToggleTop
         drawRect(top, Offset(w * 0.14f, size.height * 0.30f), Size(w * 0.72f, bar))
@@ -361,49 +369,6 @@ fun LineField(
             trailing?.invoke(this)
         }
         Hairline(color = if (dark) Palette.RoomHairline else Palette.Hairline)
-    }
-}
-
-/**
- * The frame for pages that open over home (a mailbox, a message, settings): the black field
- * with a large title, and the white sheet below it.
- */
-@Composable
-fun Page(
-    title: String,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: (@Composable () -> Unit)? = null,
-    actions: @Composable RowScope.() -> Unit = {},
-    header: @Composable ColumnScope.() -> Unit = {},
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val m = LocalMetrics.current
-    Column(modifier.fillMaxSize().background(Palette.Field).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = m.gutter - 12.dp, end = m.gutter - 12.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(HyIcons.arrowLeft, "Back", Palette.Ink, onBack)
-            Spacer(Modifier.weight(1f))
-            actions()
-        }
-        Column(Modifier.padding(horizontal = m.gutter).widthIn(max = 900.dp)) {
-            Text(title, style = Type.title.copy(color = Palette.Ink), maxLines = 3, overflow = TextOverflow.Ellipsis)
-            subtitle?.invoke()
-        }
-        header()
-        Spacer(Modifier.height(14.dp))
-        MailSheet(Modifier.fillMaxSize(), content = content)
-    }
-}
-
-/** A dark room's frame (Places, Find, Rules, Write): Hyle's raised field and a quiet title. */
-@Composable
-fun Room(title: String, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxSize().background(Palette.Room).statusBarsPadding().padding(top = 8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = Type.title.copy(color = Palette.RoomInk), modifier = Modifier.weight(1f))
-            actions()
-        }
-        content()
     }
 }
 

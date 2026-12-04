@@ -1,23 +1,26 @@
 package dev.aarso.mail.search
 
 import dev.aarso.mail.model.Account
+import dev.aarso.mail.model.Category
+import dev.aarso.mail.model.Flags
 import dev.aarso.mail.model.Mailbox
+import dev.aarso.mail.model.MailboxRole
 import dev.aarso.mail.model.MessageHeader
 import dev.aarso.mail.store.MailStore
 import dev.aarso.mail.sync.Clock
-import dev.aarso.search.CoverageRecencyScorer
-import dev.aarso.search.Diagnostic
-import dev.aarso.search.EvalContext
-import dev.aarso.search.FacetEvaluator
-import dev.aarso.search.FieldName
-import dev.aarso.search.Matcher
-import dev.aarso.search.NaturalQuery
-import dev.aarso.search.ParsedQuery
-import dev.aarso.search.QueryCompiler
-import dev.aarso.search.QueryNode
-import dev.aarso.search.QueryParser
-import dev.aarso.search.SearchDoc
-import dev.aarso.search.DocId
+import com.asystemofcells.search.CoverageRecencyScorer
+import com.asystemofcells.search.Diagnostic
+import com.asystemofcells.search.EvalContext
+import com.asystemofcells.search.FacetEvaluator
+import com.asystemofcells.search.FieldName
+import com.asystemofcells.search.Matcher
+import com.asystemofcells.search.NaturalQuery
+import com.asystemofcells.search.ParsedQuery
+import com.asystemofcells.search.QueryCompiler
+import com.asystemofcells.search.QueryNode
+import com.asystemofcells.search.QueryParser
+import com.asystemofcells.search.SearchDoc
+import com.asystemofcells.search.DocId
 import java.time.ZoneId
 
 data class SearchScope(
@@ -64,12 +67,18 @@ class MailSearch(
     private val clock: Clock = Clock.SYSTEM,
 ) {
     @Volatile private var accounts: List<Account> = emptyList()
-    val fields = MailFields(zone) { accounts }
+    @Volatile private var labelFolders = true
+    val fields = MailFields(zone, { accounts }, { labelFolders }, store.text)
     private val matcher = Matcher(fields.registry, CoverageRecencyScorer(mapOf(FieldName("subject") to 2.0, FieldName("sender") to 1.5)))
 
     private fun ctx() = EvalContext(clock.now())
 
-    suspend fun refreshAccounts() { accounts = store.accounts() }
+    suspend fun refreshAccounts() {
+        accounts = store.accounts()
+        // Folders-as-labels: Gmail's All Mail, Google accounts not yet synced, and JMAP (extra mailboxes are labels).
+        labelFolders = store.mailboxes().any { it.role == MailboxRole.ALL } ||
+            accounts.any { it.protocol == dev.aarso.mail.model.IncomingProtocol.JMAP || it.providerId.contains("gmail", true) || it.providerId.contains("google", true) }
+    }
 
     /** Parse as typed, with natural-language rewriting unless [natural] is false. Never throws. */
     fun parse(text: String, natural: Boolean = true): ParsedQuery {
@@ -111,9 +120,9 @@ class MailSearch(
         is QueryNode.Facet -> {
             val f = fields.facet(n.key)
             val bounds = n.rangeBounds
-            if (f != null && bounds != null && (f.valueKind == dev.aarso.search.FacetValueKind.DATE || f.valueKind == dev.aarso.search.FacetValueKind.NUMBER)) {
-                val lo = f.sql(dev.aarso.search.Op.GTE, bounds.first.trim(), c)
-                val hi = f.sql(dev.aarso.search.Op.LTE, bounds.second.trim(), c)
+            if (f != null && bounds != null && (f.valueKind == com.asystemofcells.search.FacetValueKind.DATE || f.valueKind == com.asystemofcells.search.FacetValueKind.NUMBER)) {
+                val lo = f.sql(com.asystemofcells.search.Op.GTE, bounds.first.trim(), c)
+                val hi = f.sql(com.asystemofcells.search.Op.LTE, bounds.second.trim(), c)
                 if (lo != null && hi != null) SqlPart("(${lo.sql}) AND (${hi.sql})", lo.args + hi.args, lo.exact && hi.exact) else null
             } else f?.sql(n.op, n.value.trim(), c)
         }
@@ -166,12 +175,12 @@ class MailSearch(
         if (lexical.isNotEmpty()) {
             val positive = lexical.filterNot { it is QueryNode.Not }
             if (positive.isNotEmpty()) {
-                fts = QueryCompiler.compileFts(if (lexical.size == 1) lexical[0] else QueryNode.And(lexical), prefixBareTerms = true)
+                fts = QueryCompiler.compileFts(store.text.rewrite(if (lexical.size == 1) lexical[0] else QueryNode.And(lexical)), prefixBareTerms = true)
                 fts?.let { where += "m.id IN (SELECT rowid FROM message_fts WHERE message_fts MATCH ?)"; args += it }
             } else {
                 // Only exclusions ("-draft"): FTS5 has no standalone NOT, so exclude each match set.
                 for (neg in lexical) {
-                    val expr = QueryCompiler.compileFts((neg as QueryNode.Not).child, prefixBareTerms = true) ?: continue
+                    val expr = QueryCompiler.compileFts(store.text.rewrite((neg as QueryNode.Not).child), prefixBareTerms = true) ?: continue
                     where += "m.id NOT IN (SELECT rowid FROM message_fts WHERE message_fts MATCH ?)"; args += expr
                 }
             }
@@ -209,14 +218,22 @@ class MailSearch(
         }
     }
 
-    suspend fun search(parsed: ParsedQuery, scope: SearchScope = SearchScope(), sort: SortOrder = SortOrder.NEWEST, limit: Int = 100, offset: Int = 0): SearchResult {
+    /**
+     * @param countTotal whether to also count every match when the page came back full. The count scans
+     *   the matches (tens to hundreds of ms on a big mailbox); a list that only needs its first rows
+     *   passes false and asks [count] separately, so the rows never wait for the number.
+     */
+    suspend fun search(
+        parsed: ParsedQuery, scope: SearchScope = SearchScope(), sort: SortOrder = SortOrder.NEWEST, limit: Int = 100, offset: Int = 0,
+        countTotal: Boolean = true,
+    ): SearchResult {
         refreshAccounts()
         val c = ctx()
         val plan = plan(parsed, scope, c)
         if (plan.residual == null) {
-            val order = if (sort == SortOrder.RELEVANCE && plan.fts != null) relevanceOrder(plan.fts) else sort.sql
-            val rows = store.queryHeaders(plan.where, plan.args, order, limit, offset)
-            val total = if (offset == 0 && rows.size < limit) rows.size else store.countWhere(plan.where, plan.args)
+            val ranked = sort == SortOrder.RELEVANCE && plan.fts != null
+            val rows = store.queryHeaders(plan.where, plan.args, if (ranked) "f.r, m.received_at DESC" else sort.sql, limit, offset, rankedBy = if (ranked) plan.fts else null)
+            val total = if (offset == 0 && rows.size < limit) rows.size else if (countTotal) store.countWhere(plan.where, plan.args) else null
             return SearchResult(rows, total, parsed, plan.notes)
         }
         // Residual present: page through SQL-narrowed candidates, verifying each page exactly.
@@ -239,8 +256,20 @@ class MailSearch(
         return SearchResult(out, if (exhausted) skipped + out.size else null, parsed, plan.notes)
     }
 
-    private fun relevanceOrder(fts: String): String =
-        "(SELECT rank FROM message_fts WHERE message_fts MATCH '${fts.replace("'", "''")}' AND rowid = m.id), m.received_at DESC"
+    /** The SQL a query pushes down and SQLite's plan for it — for finding out why something is slow. */
+    suspend fun explain(text: String, scope: SearchScope = SearchScope(), sort: SortOrder = SortOrder.NEWEST): List<String> {
+        val (where, args) = pushedDown(text, scope)
+        val sql = "SELECT m.id FROM message m CROSS JOIN mailbox mb ON mb.id = m.mailbox_id WHERE $where ORDER BY ${sort.sql} LIMIT 150"
+        val lines = store.db.read { query("EXPLAIN QUERY PLAN $sql", *args.toTypedArray()) { it.text(3) } }
+        return listOf("WHERE $where", "ARGS $args") + lines
+    }
+
+    /** The WHERE clause and arguments a query pushes down to SQL (before any residual verification). */
+    suspend fun pushedDown(text: String, scope: SearchScope = SearchScope()): Pair<String, List<Any?>> {
+        refreshAccounts()
+        val plan = plan(parse(text, natural = false), scope, ctx())
+        return plan.where to plan.args
+    }
 
     suspend fun search(text: String, scope: SearchScope = SearchScope(), sort: SortOrder = SortOrder.NEWEST, limit: Int = 100): SearchResult =
         search(parse(text), scope, sort, limit)
@@ -283,7 +312,7 @@ class MailSearch(
         if (plan.residual == null) {
             return store.db.read {
                 query(
-                    "SELECT $column, COUNT(*), SUM(CASE WHEN (m.flags & 1) = 0 THEN 1 ELSE 0 END) FROM message m JOIN mailbox mb ON mb.id = m.mailbox_id WHERE ${plan.where} GROUP BY $column",
+                    "SELECT $column, COUNT(*), SUM(CASE WHEN (m.flags & 1) = 0 THEN 1 ELSE 0 END) FROM message m CROSS JOIN mailbox mb ON mb.id = m.mailbox_id WHERE ${plan.where} GROUP BY $column",
                     *plan.args.toTypedArray(),
                 ) { r -> r.text(0) to (r.int(1) to r.int(2)) }.toMap()
             }
@@ -297,7 +326,135 @@ class MailSearch(
         return headers.groupBy(key).mapValues { (_, v) -> v.size to v.count { !it.isSeen } }
     }
 
+    /**
+     * The matching passage for each of [ids], with the matched words wrapped in [HIT_START]/[HIT_END]
+     * — what a result shows under its subject so you can tell *why* it matched. Empty for queries with
+     * no words to match (pure filters).
+     */
+    suspend fun snippets(parsed: ParsedQuery, ids: Collection<Long>): Map<Long, String> {
+        if (ids.isEmpty()) return emptyMap()
+        refreshAccounts()
+        val fts = plan(parsed, SearchScope(), ctx()).fts ?: return emptyMap()
+        return store.db.read {
+            query(
+                "SELECT rowid, snippet(message_fts, -1, char(2), char(3), '…', 16) FROM message_fts WHERE message_fts MATCH ? AND rowid IN (${ids.joinToString(",")})",
+                fts,
+            ) { it.long(0) to it.text(1) }
+        }.toMap()
+    }
+
+    /** What the newest matches break down into — the "refine" chips under a result list. */
+    data class Facets(
+        val sampled: Int,
+        val senders: List<Triple<String, String?, Int>>,
+        val categories: List<Pair<Category, Int>>,
+        val accounts: List<Pair<Long, Int>>,
+        val years: List<Pair<Int, Int>>,
+        val withAttachments: Int,
+        val unread: Int,
+    )
+
+    /**
+     * Break the newest [sample] matches down by sender, category, account and year. One date-ordered
+     * scan that stops at [sample] rows (so it costs the same on a million messages as on ten thousand)
+     * and is aggregated here; the counts are "of the newest [sample]" when there are more.
+     */
+    suspend fun facets(parsed: ParsedQuery, scope: SearchScope = SearchScope(), top: Int = 6, sample: Int = 20_000): Facets {
+        refreshAccounts()
+        val plan = plan(parsed, scope, ctx())
+        val rows: List<Array<Any?>> = if (plan.residual == null) {
+            store.db.read {
+                query(
+                    "SELECT m.from_addr, m.from_name, m.category, m.account_id, m.received_at, m.attachment_count, m.flags FROM message m CROSS JOIN mailbox mb ON mb.id = m.mailbox_id WHERE ${plan.where} ORDER BY m.received_at DESC, m.id DESC LIMIT ?",
+                    *(plan.args + sample).toTypedArray(),
+                ) { r -> arrayOf(r.textOrNull(0), r.textOrNull(1), r.text(2), r.long(3), r.long(4), r.int(5), r.int(6)) }
+            }
+        } else {
+            store.headers(ids(parsed, scope, sample)).map { h -> arrayOf(h.from?.address, h.from?.name, h.category.key, h.accountId, h.receivedAt, h.attachmentCount, h.flags) }
+        }
+        val bySender = HashMap<String, Pair<String?, Int>>()
+        val byCategory = HashMap<Category, Int>()
+        val byAccount = HashMap<Long, Int>()
+        val byYear = HashMap<Int, Int>()
+        var attach = 0
+        var unread = 0
+        for (r in rows) {
+            (r[0] as String?)?.let { a -> val key = a.lowercase(); val cur = bySender[key]; bySender[key] = ((cur?.first ?: r[1] as String?) to ((cur?.second ?: 0) + 1)) }
+            Category.fromKey(r[2] as String)?.let { byCategory.merge(it, 1, Int::plus) }
+            byAccount.merge(r[3] as Long, 1, Int::plus)
+            byYear.merge(java.time.Instant.ofEpochMilli(r[4] as Long).atZone(zone).year, 1, Int::plus)
+            if ((r[5] as Int) > 0) attach++
+            if ((r[6] as Int) and Flags.SEEN == 0) unread++
+        }
+        return Facets(
+            rows.size,
+            bySender.entries.sortedByDescending { it.value.second }.take(top).map { Triple(it.key, it.value.first, it.value.second) },
+            byCategory.entries.sortedByDescending { it.value }.take(top).map { it.key to it.value },
+            byAccount.entries.sortedByDescending { it.value }.map { it.key to it.value },
+            byYear.entries.sortedByDescending { it.key }.take(top).map { it.key to it.value },
+            attach, unread,
+        )
+    }
+
     /** Which of [ids] satisfy [parsed] — selection rules over an explicit set. */
     suspend fun matchesAmong(parsed: ParsedQuery, ids: Set<Long>): Set<Long> =
         if (ids.isEmpty()) emptySet() else ids(parsed, SearchScope(messageIds = ids)).toSet()
+
+
+    // ---- typo tolerance ----
+
+    /** A word the person typed that matches nothing, and the indexed word it is most likely a slip for. */
+    data class Correction(val from: String, val to: String)
+
+    /**
+     * "Did you mean": for each typed word that no message holds, the closest word that some do — within
+     * one edit (two for longer words), keeping the first letter (most slips do), the most widespread
+     * candidate winning a tie. Reads the index's own vocabulary, so it knows the person's names and jargon.
+     */
+    suspend fun didYouMean(parsed: ParsedQuery): List<Correction> {
+        val out = ArrayList<Correction>()
+        val words = QueryCompiler.lexicalText(parsed.root).split(' ').filter { it.length >= 4 && it.all(Char::isLetter) }.distinct().take(4)
+        for (w in words) {
+            val n = com.asystemofcells.search.Normalizer.normalize(w)
+            if (store.text.needsSegmentation(n) || n.isEmpty()) continue
+            if (store.termCount(n) > 0) continue
+            val limit = if (n.length >= 8) 2 else 1
+            val best = store.vocabulary(n.substring(0, 1)).asSequence()
+                .filter { (t, _) -> kotlin.math.abs(t.length - n.length) <= limit }
+                .mapNotNull { (t, docs) -> editDistance(n, t, limit).takeIf { it in 1..limit }?.let { Triple(t, it, docs) } }
+                .minWithOrNull(compareBy<Triple<String, Int, Int>>({ it.second }, { -it.third }))
+            if (best != null) out += Correction(w, best.first)
+        }
+        return out
+    }
+
+    /** [raw] with each corrected word swapped in (whole words, any case). */
+    fun applyCorrections(raw: String, corrections: List<Correction>): String =
+        corrections.fold(raw) { text, c -> text.replace(Regex("(?i)(?<![\\p{L}\\p{N}])" + Regex.escape(c.from) + "(?![\\p{L}\\p{N}])"), c.to) }
+
+    /** Optimal-string-alignment distance (insert, delete, substitute, swap neighbours), or limit+1 once it must exceed [limit]. */
+    private fun editDistance(a: String, b: String, limit: Int): Int {
+        var prev2 = IntArray(b.length + 1)
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            var rowMin = cur[0]
+            for (j in 1..b.length) {
+                var v = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) v = minOf(v, prev2[j - 2] + 1)
+                cur[j] = v
+                if (v < rowMin) rowMin = v
+            }
+            if (rowMin > limit) return limit + 1
+            prev2 = prev; prev = cur
+        }
+        return prev[b.length]
+    }
+
+    companion object {
+        /** Wrap matched words in [snippets] (control characters that cannot occur in mail text). */
+        const val HIT_START = '\u0002'
+        const val HIT_END = '\u0003'
+    }
 }

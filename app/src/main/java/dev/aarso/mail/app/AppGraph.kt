@@ -11,6 +11,7 @@ import dev.aarso.mail.ai.TldrUpgrader
 import dev.aarso.mail.ai.UsageLedger
 import dev.aarso.mail.app.ai.GeminiNanoEngine
 import dev.aarso.mail.app.ai.LocalModelEngine
+import dev.aarso.mail.app.ai.LocalRuntime
 import dev.aarso.mail.app.ai.ModelDownloads
 import dev.aarso.mail.app.platform.AndroidTokenProvider
 import dev.aarso.mail.app.platform.Files
@@ -63,12 +64,13 @@ class AppGraph(val context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
 
-    val store = MailStore(BundledSQLiteDriver(), context.getDatabasePath("mail.db").apply { parentFile?.mkdirs() }.path)
+    val store = MailStore(BundledSQLiteDriver(), context.getDatabasePath("mail.db").apply { parentFile?.mkdirs() }.path, dev.aarso.mail.search.IndexText(dev.aarso.mail.app.search.IcuBoundarySource(), "icu"))
     val secrets = KeystoreSecrets(context)
     val tokens = AndroidTokenProvider(context, secrets)
     val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     val connector = AccountConnector(secrets, tokens, TransportFactory.DEFAULT, http)
     val files = Files(context)
+    val attachSuggestions = dev.aarso.mail.app.platform.AttachSuggestions(context)
     val notifier = Notifier(context)
     val discovery = AutoDiscovery(http)
 
@@ -77,6 +79,7 @@ class AppGraph(val context: Context) {
     val outbox = Outbox(store, connector, actions, files)
     val search = MailSearch(store)
     val selection = SelectionEngine(search)
+    val suggest = dev.aarso.mail.search.SearchSuggest(store, search)
     val digest = DigestBuilder(search)
 
     // ---- settings ----
@@ -105,7 +108,8 @@ class AppGraph(val context: Context) {
     // ---- intelligence ----
 
     val nano = GeminiNanoEngine(context)
-    val localModel = LocalModelEngine(context) { settings.value.localModelPath }
+    val runtime = LocalRuntime(context)
+    val localModel = LocalModelEngine(context, runtime) { settings.value.localModelPath }
     val models = ModelDownloads(java.io.File(context.filesDir, "models"), http, secrets)
 
     /** API keys, unsealed once and held in memory while the process lives (never written in clear). */
@@ -145,6 +149,7 @@ class AppGraph(val context: Context) {
     val intelligence = Intelligence(::engines, { settings.value.ai }, ledger)
     val ai = MailAi(intelligence)
     val tldrs = TldrUpgrader(store, ai) { settings.value.ai }
+    val assistant: dev.aarso.mail.app.ai.Assistant by lazy { dev.aarso.mail.app.ai.Assistant(this) }
     /** The id of the line being read aloud (a message id, or "intro"), for the list to light up. */
     val speaking = MutableStateFlow<String?>(null)
     val speech: Speech by lazy { Speech(context, speaking) }
@@ -179,11 +184,40 @@ class AppGraph(val context: Context) {
         sync.onNewMail = { account, fresh -> onNewMail(account, fresh) }
     }
 
+    // ---- the search index ----
+
+    private val _indexing = MutableStateFlow(false)
+    /** True while the search index is being (re)built in the background. */
+    val indexing: StateFlow<Boolean> = _indexing.asStateFlow()
+
+    /** Bring the index up to the current format, a few hundred messages at a time, out of everyone's way. */
+    fun startIndexing() {
+        if (!_indexing.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                store.prepareIndex()
+                var did = false
+                while (store.indexNeedsRebuild()) {
+                    did = true
+                    if (!store.reindexStep(200)) break
+                    kotlinx.coroutines.delay(40)
+                }
+                if (did) runCatching { store.optimizeIndex() }
+            } finally { _indexing.value = false }
+        }
+    }
+
     fun start() {
+        startIndexing()
         scope.launch {
             for (c in settings.value.cloudEngines) secrets.get(SecretRef(c.keyRef))?.let { apiKeys[c.keyRef] = it }
             search.refreshAccounts()
             accounts.collect { search.refreshAccounts() }
+        }
+        scope.launch {
+            // Staged attachments nothing refers to any more (a discarded draft, a sent message) go.
+            val used = store.drafts().flatMap { d -> d.attachments.map { it.uri } } + store.outbox().flatMap { o -> o.draft.attachments.map { it.uri } }
+            runCatching { files.prune(used.toSet()) }
         }
         scope.launch {
             // First run of a new process: anything due while we were dead goes out / comes back now.

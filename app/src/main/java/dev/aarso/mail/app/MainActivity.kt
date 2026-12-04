@@ -18,10 +18,13 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import dev.aarso.crashrecovery.CrashRecovery
+import com.asystemofcells.crashrecovery.CrashRecovery
 import dev.aarso.mail.app.platform.PushService
 import dev.aarso.mail.app.ui.ActivityBridge
 import dev.aarso.mail.app.ui.AppRoot
@@ -55,6 +58,8 @@ class MainActivity : ComponentActivity(), ActivityBridge {
         override fun parseResult(resultCode: Int, intent: Intent?): Uri? = intent?.data.takeIf { resultCode == RESULT_OK }
     }) { pendingCreate?.complete(it) }
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    private var pendingPermission: CompletableDeferred<Boolean>? = null
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { pendingPermission?.complete(it) }
 
     override val activity get() = this
 
@@ -82,6 +87,13 @@ class MainActivity : ComponentActivity(), ActivityBridge {
         return d.await()
     }
 
+    override suspend fun requestPermission(permission: String): Boolean {
+        if (ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED) return true
+        val d = CompletableDeferred<Boolean>().also { pendingPermission = it }
+        this.permission.launch(permission)
+        return d.await()
+    }
+
     override fun requestNotifications() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -99,9 +111,15 @@ class MainActivity : ComponentActivity(), ActivityBridge {
         state = AppState(graph, graph.scope)
         setContent {
             val bridge = remember { this@MainActivity as ActivityBridge }
+            // The brand splash, once per cold start: the system splash hands over to it, then it fades out.
+            var splash by remember { mutableStateOf(savedInstanceState == null) }
+            androidx.compose.runtime.LaunchedEffect(Unit) { if (splash) { kotlinx.coroutines.delay(900); splash = false } }
             MailTheme {
                 CompositionLocalProvider(LocalApp provides state, LocalBridge provides bridge) {
                     AppRoot(state)
+                }
+                androidx.compose.animation.AnimatedVisibility(splash, exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(350))) {
+                    dev.aarso.mail.app.ui.components.BrandSplash()
                 }
             }
         }
@@ -115,6 +133,7 @@ class MainActivity : ComponentActivity(), ActivityBridge {
                 }
             }
         }
+        lifecycleScope.launch { graph.runtime.confirmations.collect { startIntentSender(it) } }
         if (graph.accountsNow().isNotEmpty()) requestNotifications()
     }
 
