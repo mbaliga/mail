@@ -81,14 +81,20 @@ jobs:
           umask 077
           ks="$RUNNER_TEMP/upload.keystore"
           trap 'rm -f "$ks"' EXIT
-          printf '%s' "$KS_B64" | base64 -d > "$ks"
+          # Each check below names the secret to fix; none of them prints a secret's value.
+          printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 -d > "$ks" 2>/dev/null || { echo "::error::ANDROID_KEYSTORE_BASE64 is not valid base64. Encode the keystore file again and save the whole line."; exit 1; }
+          keytool -list -keystore "$ks" -storepass:env KS_PASS > /dev/null 2>&1 || { echo "::error::ANDROID_KEYSTORE_PASSWORD does not open the keystore in ANDROID_KEYSTORE_BASE64. Check the password, and that ANDROID_KEYSTORE_BASE64 holds the right file."; exit 1; }
+          keytool -list -keystore "$ks" -storepass:env KS_PASS -alias "$KEY_ALIAS" > /dev/null 2>&1 || { echo "::error::The keystore has no key with the alias in ANDROID_KEY_ALIAS. Run keytool -list on the keystore to see its alias."; exit 1; }
           bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
           for f in "${aabs[@]}"; do
             out="dist/mail-$(basename "${f%.aab}")-signed.aab"
             cp "$f" "$out"
             # Drop any signature Gradle applied (for example a debug key) before signing.
             zip -q -d "$out" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.EC' 'META-INF/*.DSA' 'META-INF/MANIFEST.MF' >/dev/null 2>&1 || true
-            jarsigner -keystore "$ks" -storepass:env KS_PASS -keypass:env KEY_PASS "$out" "$KEY_ALIAS" > /dev/null
+            if ! js="$(jarsigner -keystore "$ks" -storepass:env KS_PASS -keypass:env KEY_PASS "$out" "$KEY_ALIAS" 2>&1)"; then
+              echo "$js" | tail -n 5
+              echo "::error::jarsigner could not sign $out. The usual cause is a wrong ANDROID_KEY_PASSWORD."; exit 1
+            fi
             grep -q 'jar verified' <<< "$(jarsigner -verify "$out")" || { echo "::error::$out did not verify"; exit 1; }
             if grep -q 'CN=Android Debug' <<< "$(keytool -printcert -jarfile "$out")"; then echo "::error::$out is signed with a debug key"; exit 1; fi
           done
