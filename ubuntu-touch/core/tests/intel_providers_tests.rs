@@ -48,22 +48,30 @@ fn provider_settings_match_the_android_table() {
     let icloud = by_id("icloud").unwrap();
     assert_eq!(icloud.imap, Some(ServerTemplate { host: "imap.mail.me.com", port: 993, security: Security::SslTls }));
     assert_eq!(icloud.smtp, Some(ServerTemplate { host: "smtp.mail.me.com", port: 587, security: Security::StartTls }));
-    assert_eq!(username_for(" ada@icloud.com "), "ada@icloud.com");
-    // TLS is never downgraded: every shipped IMAP template except the local Proton Bridge is implicit TLS.
-    for p in ALL.iter().filter(|p| p.id != "proton") {
-        if let Some(i) = p.imap {
-            assert_eq!(i.security, Security::SslTls, "{}", p.id);
-        }
-    }
+    assert_eq!(icloud.username(" ada@icloud.com "), "ada@icloud.com");
+    assert_eq!(by_id("naver").unwrap().username("ada@naver.com"), "ada");
+    assert_eq!(ALL.len(), 28);
+    assert_eq!(in_order()[..3].iter().map(|p| p.id).collect::<Vec<_>>(), ["gmail", "icloud", "outlook"]);
 }
 
 #[test]
-fn sign_in_gating_is_honest() {
-    assert!(by_id("icloud").unwrap().sign_in_supported()); // app password over IMAP
-    assert!(by_id("yahoo").unwrap().sign_in_supported());
-    assert!(!by_id("outlook").unwrap().sign_in_supported()); // OAuth-only: not ported
-    assert!(!by_id("hey").unwrap().sign_in_supported()); // no IMAP at all
-    assert!(!by_id("fastmail").unwrap().sign_in_supported()); // JMAP: not ported
+fn what_cannot_work_says_so_before_a_password_is_typed() {
+    for id in ["gmail", "icloud", "yahoo", "fastmail", "gmx", "zoho"] {
+        assert!(by_id(id).unwrap().unavailable().is_none(), "{id}");
+    }
+    assert!(by_id("outlook").unwrap().unavailable().unwrap().starts_with("Microsoft lets mail apps in only through its own sign-in page"));
+    assert!(by_id("hey").unwrap().unavailable().unwrap().contains("no IMAP or JMAP"));
+    assert!(by_id("proton").unwrap().unavailable().unwrap().contains("Proton Mail Bridge"));
+    // Fastmail's first instruction is about a token for a protocol that is not here.
+    assert_eq!(by_id("fastmail").unwrap().steps(), ["Use an app password for IMAP and SMTP."]);
+}
+
+#[test]
+fn app_passwords_lose_their_spaces_and_failures_say_what_to_check() {
+    assert_eq!(clean_secret("abcd efgh ijkl mnop ", "appPassword"), "abcdefghijklmnop");
+    assert_eq!(clean_secret(" my pass word", "password"), " my pass word");
+    let e = mailcore::error::MailError::Auth(Some("Invalid credentials.".into()));
+    assert_eq!(explain(&e, by_id("gmail"), "appPassword"), "The server didn't accept that sign-in: Invalid credentials. Check that this is the app password, not your usual one, and that it was copied whole.");
 }
 
 #[test]

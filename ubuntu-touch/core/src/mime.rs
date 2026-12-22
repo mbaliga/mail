@@ -2,9 +2,6 @@
 //! Decoding never fails and never drops a message: unknown charsets fall back to UTF-8,
 //! malformed bytes become U+FFFD.
 
-use fancy_regex::Regex;
-use std::sync::OnceLock;
-
 /// Decode bytes in a named charset; `None`/unknown names decode as UTF-8 (lossy).
 pub fn decode_charset(bytes: &[u8], charset: Option<&str>) -> String {
     if bytes.is_empty() {
@@ -177,9 +174,25 @@ pub fn encode_quoted_printable(text: &str) -> String {
     sb
 }
 
-fn word_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"=\?([^?\s]+)\?([bBqQ])\?([^?\s]*)\?=").unwrap())
+/// The next `=?charset?B or Q?payload?=` at or after `from`: (start, end, charset, kind, payload).
+fn next_word(s: &str, mut from: usize) -> Option<(usize, usize, &str, char, &str)> {
+    while let Some(start) = s[from..].find("=?").map(|p| p + from) {
+        let body = &s[start + 2..];
+        let mut it = body.splitn(3, '?');
+        if let (Some(cs), Some(kind), Some(rest)) = (it.next(), it.next(), it.next()) {
+            let kind = kind.to_ascii_uppercase();
+            if let Some(end) = rest.find("?=") {
+                let payload = &rest[..end];
+                let clean = |x: &str| !x.contains(|c: char| c == '?' || c.is_whitespace());
+                if !cs.is_empty() && clean(cs) && (kind == "B" || kind == "Q") && clean(payload) {
+                    let stop = start + 2 + cs.len() + 1 + 1 + 1 + end + 2;
+                    return Some((start, stop, cs, kind.chars().next().unwrap(), payload));
+                }
+            }
+        }
+        from = start + 2;
+    }
+    None
 }
 
 fn decode_q(text: &str) -> Vec<u8> {
@@ -191,7 +204,7 @@ fn decode_q(text: &str) -> Vec<u8> {
         if c == b'_' {
             out.push(0x20);
             i += 1;
-        } else if c == b'=' && i + 2 < u.len() + 0 && hex(u.get(i + 1)).is_some() && hex(u.get(i + 2)).is_some() {
+        } else if c == b'=' && i + 2 < u.len() && hex(u.get(i + 1)).is_some() && hex(u.get(i + 2)).is_some() {
             out.push(hex(u.get(i + 1)).unwrap() * 16 + hex(u.get(i + 2)).unwrap());
             i += 3;
         } else {
@@ -218,13 +231,10 @@ pub fn decode_encoded_words(raw: &str) -> String {
             pending.clear();
         }
     };
-    for caps in word_re().captures_iter(raw).flatten() {
-        let m = caps.get(0).unwrap();
-        let between = &raw[last..m.start()];
-        let charset = caps[1].split('*').next().unwrap_or("").to_string();
-        let kind = caps[2].to_ascii_uppercase();
-        let payload = &caps[3];
-        let bytes = if kind == "B" { decode_base64(payload.as_bytes()) } else { decode_q(payload) };
+    while let Some((start, end, cs, kind, payload)) = next_word(raw, last) {
+        let between = &raw[last..start];
+        let charset = cs.split('*').next().unwrap_or("").to_string();
+        let bytes = if kind == 'B' { decode_base64(payload.as_bytes()) } else { decode_q(payload) };
         let adjacent = pending_cs.is_some() && between.trim().is_empty();
         if adjacent && pending_cs.as_deref().map(|p| p.eq_ignore_ascii_case(&charset)).unwrap_or(false) {
             pending.extend(bytes);
@@ -236,7 +246,7 @@ pub fn decode_encoded_words(raw: &str) -> String {
             pending_cs = Some(charset);
             pending.extend(bytes);
         }
-        last = m.end();
+        last = end;
     }
     flush(&mut out, &mut pending_cs, &mut pending);
     out.push_str(&raw[last..]);

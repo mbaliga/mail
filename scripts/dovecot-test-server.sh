@@ -19,11 +19,18 @@ fi
 here="$(cd "$(dirname "$0")" && pwd)"
 
 mkdir -p "$dir/run" "$dir/mail/ada" "$dir/tls"
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=ygm test" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
-  -keyout "$dir/tls/key.pem" -out "$dir/tls/cert.pem" 2>/dev/null
+# A root of its own (tls/ca.pem) and a server certificate it signed (tls/cert.pem), as a provider's would be:
+# strict clients refuse a server that shows its root itself, and Apple's also want the extended key usage.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=ygm test root" -addext "basicConstraints=critical,CA:TRUE" \
+  -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout "$dir/tls/ca-key.pem" -out "$dir/tls/ca.pem" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj "/CN=ygm test" -keyout "$dir/tls/key.pem" -out "$dir/tls/server.csr" 2>/dev/null
+printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n' > "$dir/tls/server.ext"
+openssl x509 -req -in "$dir/tls/server.csr" -CA "$dir/tls/ca.pem" -CAkey "$dir/tls/ca-key.pem" -CAcreateserial -days 2 \
+  -extfile "$dir/tls/server.ext" -out "$dir/tls/cert.pem" 2>/dev/null
+rm -f "$dir/tls/ca-key.pem"
 echo 'ada@example.test:{PLAIN}correct horse' > "$dir/users"
 chown -R nobody "$dir/mail"
-chmod 755 "$dir" "$dir/tls"; chmod 644 "$dir/users" "$dir/tls/cert.pem"
+chmod 755 "$dir" "$dir/tls"; chmod 644 "$dir/users" "$dir/tls/cert.pem" "$dir/tls/ca.pem"
 
 cat > "$dir/dovecot.conf" <<EOF
 protocols = imap pop3 sieve
