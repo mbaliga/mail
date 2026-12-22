@@ -474,7 +474,7 @@ class ScreensTest {
         // The store build does not declare photo access, so the screenshot switch is there only in a build that does.
         val app = ApplicationProvider.getApplicationContext<Application>()
         org.robolectric.Shadows.shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).apply {
-            requestedPermissions = requestedPermissions.orEmpty() + android.Manifest.permission.READ_MEDIA_IMAGES
+            requestedPermissions = arrayOf(*(requestedPermissions ?: emptyArray<String>()), android.Manifest.permission.READ_MEDIA_IMAGES)
         }
         show("settings-switches", waitFor = "Offer what I just copied") { dev.aarso.mail.app.ui.settings.SettingsScreen {} }
         assertTrue(graph.settings.value.suggestClipboard); assertTrue(graph.settings.value.assistantAuto); assertFalse(graph.settings.value.suggestScreenshots)
