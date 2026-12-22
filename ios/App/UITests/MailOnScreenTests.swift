@@ -28,6 +28,8 @@ final class MailOnScreenTests: XCTestCase {
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) { wait(element(id), file: file, line: line).tap() }
     private func type(_ id: String, _ text: String, secret: Bool = false) {
         let f = wait(secret ? app.secureTextFields[id].firstMatch : app.textFields[id].firstMatch)
+        // A coordinate is pressed wherever it is, so the page has to be brought to it first.
+        for i in 0..<8 where !f.isHittable { if i < 3 { app.swipeUp() } else { app.swipeDown() } }
         // At the far end, so that the cursor is after what is there.
         f.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
         if !secret, let had = f.value as? String, !had.isEmpty, had != f.placeholderValue { f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: had.count)) }
@@ -59,23 +61,24 @@ final class MailOnScreenTests: XCTestCase {
         type("imapHost", "localhost")
         type("imapPort", "10993")
         type("smtpHost", "localhost")
-        app.swipeUp()
         type("smtpPort", "10465")
         tap("primary")
         wait(says("accept that sign-in"))
         XCTAssertFalse(says("wrong").exists)
-        app.swipeDown()
         picture("3-refused")
         type("password", "correct horse", secret: true)
         tap("primary")
 
+        // The system may offer to save what was typed; that is between it and the person.
+        for home in [app!, XCUIApplication(bundleIdentifier: "com.apple.springboard")] where home.buttons["Not Now"].waitForExistence(timeout: 3) { home.buttons["Not Now"].tap() }
+
         // The inbox.
-        wait(row("Hello from the test server"), 40)
+        wait(row("Priya Raman. Hello from the test server"), 40)
         wait(says("new mail"))
         picture("4-inbox")
 
         // A message: its text, its pictures held back, its links and scripts harmless.
-        row("Hello from the test server").tap()
+        row("Priya Raman. Hello from the test server").tap()
         wait(app.webViews.staticTexts["Thursday"])
         XCTAssertFalse(app.webViews.staticTexts["scripts ran"].exists)
         wait(element("pictures"))
@@ -85,15 +88,20 @@ final class MailOnScreenTests: XCTestCase {
         tap("reply")
         let text = wait(app.textViews["text"])
         XCTAssertTrue((text.value as? String ?? "").contains("Priya Raman wrote:"))
-        text.tap()
+        // The cursor waits above what is being answered.
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 5) { text.tap() }
         text.typeText("Thursday it is. ")
+        XCTAssertTrue((text.value as? String ?? "").hasPrefix("Thursday it is. "), text.value as? String ?? "")
         picture("6-reply")
         type("to", "ada@example.test")
         tap("primary")
         wait(says("Sending"))
         picture("7-sending")
         if app.buttons["back"].exists { tap("back") }
-        wait(row("Re: Hello from the test server"), 60)
+        // Ten seconds to change one's mind, then it goes; the test server puts it into this same mailbox.
+        Thread.sleep(forTimeInterval: 13)
+        tap("status")
+        wait(row("Ada. Re: Hello from the test server"), 60)
 
         // Archive, and undo.
         row("Notes from Tuesday").swipeRight()

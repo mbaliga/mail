@@ -62,6 +62,7 @@ private extension View {
 struct MessageRow: View {
     let m: Message
     var chosen = false
+    private var code: String? { OtpExtractor.find(subject: m.subject, text: m.preview, fromName: m.who)?.code }
     var body: some View {
         HStack(spacing: 14) {
             Monogram(who: m.who)
@@ -74,7 +75,7 @@ struct MessageRow: View {
                     Words(When.short(m.date), 13).foregroundStyle(.sheetInkDim)
                 }
                 Words(m.subject.isEmpty ? "(no subject)" : m.subject, 17).lineLimit(1)
-                Words(m.preview.isEmpty ? " " : m.preview, 13).foregroundStyle(.sheetInkDim).lineLimit(1)
+                Words(code.map { "Code \($0)" } ?? (m.preview.isEmpty ? " " : m.preview), 13).foregroundStyle(.sheetInkDim).lineLimit(1)
             }
             .foregroundStyle(m.seen ? .sheetInkRead : .sheetInk)
         }
