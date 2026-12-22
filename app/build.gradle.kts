@@ -30,17 +30,31 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.aarso.mail"
+        applicationId = "com.asoc.youvegotmail"
         minSdk = 31
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
         // AppAuth's redirect receiver (Microsoft sign-in) listens on this scheme.
-        manifestPlaceholders["appAuthRedirectScheme"] = "dev.aarso.mail"
+        manifestPlaceholders["appAuthRedirectScheme"] = "com.asoc.youvegotmail"
         buildConfigField("boolean", "SPLIT_ON_DEVICE", splitOnDevice.toString())
         buildConfigField("String", "MICROSOFT_CLIENT_ID", "\"${secretProp("MICROSOFT_CLIENT_ID")}\"")
         // Debug builds also carry x86_64 so emulators work; release is phones only (arm64).
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    // Release signing comes from the environment only (CI secrets / your shell); never from the repo.
+    // Without YOUVEGOTMAIL_KEYSTORE_PATH the release build is signed as before (or unsigned).
+    val uploadKsPath = System.getenv("YOUVEGOTMAIL_KEYSTORE_PATH")
+    signingConfigs {
+        if (!uploadKsPath.isNullOrBlank()) {
+            create("upload") {
+                storeFile = file(uploadKsPath)
+                storePassword = System.getenv("YOUVEGOTMAIL_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("YOUVEGOTMAIL_KEY_ALIAS")
+                keyPassword = System.getenv("YOUVEGOTMAIL_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
@@ -49,7 +63,7 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Sideloadable release builds out of CI; a store build replaces this with a real key.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
 
