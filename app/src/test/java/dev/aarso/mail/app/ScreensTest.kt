@@ -45,6 +45,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.longClick
 import androidx.test.core.app.ApplicationProvider
@@ -528,6 +530,20 @@ class ScreensTest {
         rule.onAllNodesWithText("outlook.office365.com").assertCountEquals(0)
         rule.onNodeWithText("imap.example.com").assertExists() // the placeholder: the field is empty
     }
+
+    @Test fun theServerFormScrollsToItsEnd() {
+        show("servers-top", waitFor = "WORKS WITH") { AppRootWithSetup() }
+        rule.onNodeWithText("Enter servers myself").performClick()
+        rule.waitForIdle()
+        rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[3].performClick()
+        rule.onAllNodesWithText("None")[0].performClick()
+        rule.waitForIdle()
+        repeat(3) { rule.onRoot().performTouchInput { swipe(androidx.compose.ui.geometry.Offset(width * 0.05f, height * 0.62f), androidx.compose.ui.geometry.Offset(width * 0.05f, height * 0.25f), 300) }; rule.waitForIdle() }
+        rule.onRoot().captureRoboImage("build/screens/servers-end.png")
+        rule.onNodeWithText("your password can be read on the way", substring = true).assertIsDisplayed()
+    }
+
+    @Composable private fun AppRootWithSetup() { androidx.compose.runtime.LaunchedEffect(Unit) { state.open(Screen.AccountSetup()) }; AppRoot(state) }
 
     @Test fun typingOnAPhysicalKeyboardNeverRunsAShortcut() {
         val a = runBlocking { graph.store.accounts().first() }

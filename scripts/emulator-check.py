@@ -62,8 +62,18 @@ def label(n):
     return (n.get("text") or "") + "\n" + (n.get("content-desc") or "")
 
 
+def layout():
+    """Every labelled node with its place: what the log needs when a step goes wrong."""
+    for n in nodes():
+        if label(n).strip() or n.get("scrollable") == "true":
+            marks = "".join(k[0] for k in ("scrollable", "focused", "clickable", "enabled") if n.get(k) == "true")
+            print(f"      {n.get('bounds'):<24} {marks:<4} {n.get('class', '').split('.')[-1]:<12} {label(n).strip()[:80]!r}", flush=True)
+
+
 def fail(why):
     shot("FAILED")
+    layout()
+    print(sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'", check=False))
     (OUT / "logcat.txt").write_text(sh("logcat -d", check=False))
     raise SystemExit(f"FAILED: {why}")
 
@@ -176,8 +186,12 @@ field("imap.example.com", "10.0.2.2")
 field("Port", "10143", clear=True)
 button("None")
 shot("servers")
+layout()
 for _ in range(3):  # to the end of the page, where the last Port and None are the sending server's
-    sh("input swipe 500 1600 500 700 300")
+    sh("input swipe 60 1500 60 600 500")
+    time.sleep(0.5)
+print("   after scrolling:")
+layout()
 field("smtp.example.com", "10.0.2.2")
 field("Port", "10025", index=-1, clear=True)
 button("None", index=-1)
