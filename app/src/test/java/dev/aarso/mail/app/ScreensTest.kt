@@ -82,6 +82,7 @@ import dev.aarso.mail.model.RuleAction
 import dev.aarso.mail.model.SecretRef
 import dev.aarso.mail.model.Security
 import dev.aarso.mail.model.ServerEndpoint
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
@@ -125,7 +126,11 @@ class ScreensTest {
     )
 
     @org.junit.After
-    fun closeStore() { runCatching { graph.store.close() } }
+    fun closeStore() {
+        // This test's background work ends with it; left running, its errors land in whichever test comes next.
+        graph.scope.cancel()
+        runCatching { graph.store.close() }
+    }
 
     @Before
     fun seed() {

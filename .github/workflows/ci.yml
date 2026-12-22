@@ -114,6 +114,10 @@ jobs:
           name: app-release-bundle
           path: app/build/outputs/bundle/release/app-release.aab
 
+      - name: What failed, in full
+        if: failure()
+        run: find . -path '*/build/test-results/*' -name 'TEST-*.xml' -exec grep -h -A80 '<failure' {} + | head -300 || true
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v4

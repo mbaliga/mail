@@ -18,6 +18,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * A thin, explicit layer over the androidx.sqlite driver API.
@@ -39,6 +41,7 @@ class Db(driver: SQLiteDriver, path: String) : AutoCloseable {
 
     private val writer: SQLiteConnection
     private val reader: SQLiteConnection
+    @Volatile private var closed = false
 
     private val _changes = MutableSharedFlow<Set<String>>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val changes: SharedFlow<Set<String>> = _changes.asSharedFlow()
@@ -57,13 +60,14 @@ class Db(driver: SQLiteDriver, path: String) : AutoCloseable {
     }
 
     suspend fun <T> read(block: Conn.() -> T): T = readMutex.withLock {
-        withContext(readerDispatcher) { Conn(reader).block() }
+        withContext(readerDispatcher) { ensureOpen(); Conn(reader).block() }
     }
 
     /** A write transaction. [tables] are announced on [changes] after a successful commit. */
     suspend fun <T> write(tables: Set<String>, block: Conn.() -> T): T {
         val result = writeMutex.withLock {
             withContext(writerDispatcher) {
+                ensureOpen()
                 val c = Conn(writer)
                 writer.execSQL("BEGIN IMMEDIATE")
                 try {
@@ -88,11 +92,21 @@ class Db(driver: SQLiteDriver, path: String) : AutoCloseable {
             .conflate()
             .map { query() }
 
+    private fun ensureOpen() { if (closed) throw CancellationException("The store is closed") }
+
+    /**
+     * Each connection is closed on its own thread, after whatever is running there: a query in progress finishes,
+     * anything that comes later is cancelled. Closing from outside would free a connection that is in use.
+     */
     override fun close() {
-        runCatching { reader.close() }
-        runCatching { writer.close() }
-        writerThread.shutdown()
-        readerThread.shutdown()
+        closed = true
+        for ((thread, connection) in listOf(readerThread to reader, writerThread to writer)) {
+            if (thread.isShutdown) continue
+            thread.execute { runCatching { connection.close() } }
+            thread.shutdown()
+        }
+        readerThread.awaitTermination(10, TimeUnit.SECONDS)
+        writerThread.awaitTermination(10, TimeUnit.SECONDS)
     }
 }
 
