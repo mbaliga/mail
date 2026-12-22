@@ -157,9 +157,11 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           # avdmanager and the emulator disagree about where devices live unless told.
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"
-          echo no | avdmanager create avd -n ygm -k "system-images;android-36;google_apis;x86_64" -d pixel_6
-          # A hardware keyboard, so the on-screen one does not cover the fields being filled.
-          echo "hw.keyboard=yes" >> "$ANDROID_AVD_HOME/ygm.avd/config.ini"
+          echo no | avdmanager create avd -n ygm -k "system-images;android-36;google_apis;x86_64"
+          # An ordinary phone's screen, stated outright rather than through a named device profile.
+          c="$ANDROID_AVD_HOME/ygm.avd/config.ini"
+          sed -i -E '/^(hw\.lcd\.(width|height|density)|hw\.keyboard|skin\.(name|path)|showDeviceFrame) *=/d' "$c"
+          printf 'hw.lcd.width=1080\nhw.lcd.height=2400\nhw.lcd.density=420\nhw.keyboard=yes\n' >> "$c"
           nohup "$ANDROID_HOME/emulator/emulator" -avd ygm -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > /tmp/emulator.log 2>&1 &
           timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -50 /tmp/emulator.log; exit 1; }
           sleep 20

@@ -40,7 +40,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -99,9 +99,14 @@ fun AppRoot(app: AppState) {
     Box(
         Modifier.weight(1f).fillMaxWidth().background(Palette.Field)
             .focusRequester(focus).focusable()
-            .onPreviewKeyEvent { e ->
-                if (app.keyHandlers.lastOrNull()?.invoke(e) == true) return@onPreviewKeyEvent true
-                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            // Shortcuts see a key only after whatever has the focus let it pass. Seen first, they took letters out of
+            // what was being typed on a physical keyboard: "e" in a message archived mail in the list beneath it.
+            .onKeyEvent { e ->
+                // The list's keys belong to the list: not while a draft, a form or a room is open over it.
+                val top = app.stack.lastOrNull()
+                val listOnTop = if (top == null) !shell.anyRoomVisible else top is Screen.Mailbox || top is Screen.Reader
+                if (listOnTop && app.keyHandlers.lastOrNull()?.invoke(e) == true) return@onKeyEvent true
+                if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                 when {
                     e.key == Key.C && !e.isCtrlPressed -> { accounts.firstOrNull()?.let { app.compose(Drafts.new(it)) }; true }
                     e.key == Key.Slash -> { shell.open(RoomEdge.RIGHT); true }

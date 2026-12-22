@@ -44,6 +44,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.longClick
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -93,6 +95,7 @@ import java.io.File
  * reads like its reference design, and that nothing throws while composing. Images land in
  * app/build/screens/ for review.
  */
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = Application::class)
@@ -514,6 +517,32 @@ class ScreensTest {
         rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).assertCountEquals(0)
         rule.onNodeWithText("Go back").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Continue").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun oneProvidersServersDoNotTurnUpForTheNextAddress() {
+        setUp("ada@outlook.com", "isn't registered with Microsoft yet", "setup-again")
+        rule.onNodeWithText("Go back").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Enter servers myself").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText("outlook.office365.com").assertCountEquals(0)
+        rule.onNodeWithText("imap.example.com").assertExists() // the placeholder: the field is empty
+    }
+
+    @Test fun typingOnAPhysicalKeyboardNeverRunsAShortcut() {
+        val a = runBlocking { graph.store.accounts().first() }
+        val inbox = runBlocking { graph.store.pendingOpCount() }
+        state.compose(Drafts.new(a))
+        show("typing", waitFor = "Subject") { AppRoot(state) }
+        val body = rule.onNodeWithContentDescription("Subject")
+        body.performClick()
+        body.performKeyInput {
+            for (k in listOf(androidx.compose.ui.input.key.Key.C, androidx.compose.ui.input.key.Key.E, androidx.compose.ui.input.key.Key.G, androidx.compose.ui.input.key.Key.J, androidx.compose.ui.input.key.Key.E)) pressKey(k)
+        }
+        rule.waitForIdle()
+        assertEquals("no second draft was opened", 2, state.tabs.size)
+        assertEquals("nothing was archived", inbox, runBlocking { graph.store.pendingOpCount() })
+        assertTrue("and every letter arrived", rule.onAllNodesWithText("cegje").fetchSemanticsNodes().isNotEmpty())
     }
 
     @Test fun protonSaysWhyItNeedsAComputer() = setUp("ada@proton.me", "Proton Mail Bridge", "setup-proton")

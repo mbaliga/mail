@@ -143,6 +143,9 @@ def deliver():
 for s in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
     sh(f"settings put global {s} 0")
 sh("settings put secure show_ime_with_hard_keyboard 0")
+for ime in sh("ime list -s", check=False).split():
+    sh(f"ime disable {ime}", check=False)
+print("Screen:", " ".join(sh("wm size").split()), " ".join(sh("wm density").split()))
 sh(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
 sh("logcat -c", check=False)
 deliver()

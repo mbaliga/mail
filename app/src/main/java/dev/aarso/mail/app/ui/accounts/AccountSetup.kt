@@ -240,10 +240,18 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
         else -> email.trim()
     }
 
+    /** Back to a blank form: one provider's servers must not turn up in the settings for the next address. */
+    fun clearServers() {
+        chosen = null; configs = emptyList(); auth = AuthKind.PASSWORD; secret = ""; error = null
+        protocol = IncomingProtocol.IMAP; user = ""; jmapUrl = ""
+        inHost = ""; inPort = "993"; inSec = Security.SSL_TLS
+        outHost = ""; outPort = "587"; outSec = Security.STARTTLS
+    }
+
     fun backOneStep() {
         when {
             reauthAccountId != null -> onDone()
-            chosen != null || manual -> { chosen = null; manual = false; error = null; secret = "" }
+            chosen != null || manual -> { clearServers(); manual = false }
             else -> onDone()
         }
     }
@@ -294,8 +302,8 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
                 },
                 onSecondary = {
                     when {
-                        step1 -> { auth = AuthKind.PASSWORD; manual = true }
-                        blocked -> { chosen = null; auth = AuthKind.PASSWORD; inHost = ""; outHost = ""; user = ""; jmapUrl = ""; protocol = IncomingProtocol.IMAP; manual = true }
+                        step1 -> { clearServers(); manual = true }
+                        blocked -> { clearServers(); manual = true }
                         manual -> if (chosen != null) manual = false else backOneStep()
                         else -> manual = true
                     }
