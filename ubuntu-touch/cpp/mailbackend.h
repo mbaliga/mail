@@ -1,36 +1,41 @@
-// SPDX-License-Identifier: UNLICENSED
-// QObject facade over the Rust core (libmailcore). All heavy work stays in the core; this class only
-// marshals JSON <-> QVariant and keeps blocking network calls off the GUI thread.
+// The Rust core (core/) for QML: `call` for what is answered from the phone, `request` for what asks a
+// server or takes a while. Arguments and answers are the core's own JSON; nothing is decided here.
 #pragma once
+#include <QHash>
+#include <QJSValue>
 #include <QObject>
 #include <QString>
+#include <QThreadPool>
 #include <QVariant>
+
+struct Engine;
 
 class MailBackend : public QObject {
     Q_OBJECT
-    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
-    Q_PROPERTY(QString coreVersion READ coreVersion CONSTANT)
+    Q_PROPERTY(QString version READ version CONSTANT)
+    Q_PROPERTY(QString policy READ policy CONSTANT)
+    Q_PROPERTY(QString cacheDir READ cacheDir CONSTANT)
+    Q_PROPERTY(bool webView MEMBER m_webView CONSTANT)
 public:
-    explicit MailBackend(QObject *parent = nullptr);
-    bool busy() const { return m_busy; }
-    QString coreVersion() const;
+    MailBackend(const QString &dataDir, const QString &cacheDir, bool webView, QObject *parent = nullptr);
+    ~MailBackend() override;
 
-    // {found: bool, provider: {...}} for an address (e.g. "ada@icloud.com").
-    Q_INVOKABLE QVariantMap providerFor(const QString &email) const;
-    // The provider table (list of maps) for the account picker.
-    Q_INVOKABLE QVariantList providers() const;
-    // {found, code, isMagicLink, service, validMinutes, confidence}
-    Q_INVOKABLE QVariantMap findOtp(const QString &subject, const QString &text, const QString &fromName) const;
-    // Asynchronous; emits inboxLoaded or inboxFailed. The password is used for this call only and
-    // is not stored by this class. Implicit TLS only: the core refuses anything else.
-    Q_INVOKABLE void fetchInbox(const QString &host, int port, const QString &security,
-                                const QString &user, const QString &password, int limit);
+    QString version() const;
+    QString policy() const;
+    QString cacheDir() const { return m_cacheDir; }
 
-signals:
-    void busyChanged();
-    void inboxLoaded(const QVariantList &messages);
-    void inboxFailed(const QString &error);
+    Q_INVOKABLE QVariantMap call(const QString &method, const QVariantMap &args) const;
+    // `done` is called with the answer, on this thread.
+    Q_INVOKABLE void request(const QString &method, const QVariantMap &args, const QJSValue &done);
+    Q_INVOKABLE void copy(const QString &text) const;
 
 private:
-    bool m_busy = false;
+    Engine *m_engine;
+    QString m_cacheDir;
+    bool m_webView;
+    void answered(int id, const QVariantMap &answer);
+    QThreadPool m_pool;
+    // QML's functions stay on this thread; a job carries only the number of the one that is waiting.
+    QHash<int, QJSValue> m_waiting;
+    int m_next = 0;
 };

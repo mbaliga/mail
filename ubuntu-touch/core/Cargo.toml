@@ -1,9 +1,9 @@
 [package]
 name = "mailcore"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
-description = "Portable mail core for the Ubuntu Touch port of You've got Mail (Rust port of the pure-logic slice of :mail-core)"
-license = "UNLICENSED"
+description = "You've got Mail for Ubuntu Touch, without its screens"
+license = "PolyForm-Noncommercial-1.0.0"
 publish = false
 
 [lib]
@@ -16,11 +16,12 @@ serde_json = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"
 
+[features]
+# Trusts the certificate in MAIL_TEST_ROOT as well. For the build CI drives on screen; never in a click.
+test-root = []
+
 [profile.release]
 opt-level = "s"
 lto = true
 # no panic = "abort": ffi.rs relies on catch_unwind to turn a panic into an error JSON instead of killing the app
 strip = true
-
-[dev-dependencies]
-serde_json = "1"

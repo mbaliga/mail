@@ -1,71 +1,91 @@
-// SPDX-License-Identifier: UNLICENSED
 #include "mailbackend.h"
-#include <QJsonArray>
+#include <QClipboard>
+#include <QDir>
+#include <QFile>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QPointer>
-#include <QtConcurrent>
+#include <QQmlEngine>
+#include <QRunnable>
+#include <cstdlib>
+#include <functional>
 
 extern "C" {
 void mailcore_free(char *);
-char *mailcore_version();
-char *mailcore_providers();
-char *mailcore_provider_for_email(const char *);
-char *mailcore_find_otp(const char *, const char *, const char *);
-char *mailcore_fetch_inbox(const char *, int, const char *, const char *, const char *, int);
+Engine *mailcore_open(const char *);
+char *mailcore_open_error();
+void mailcore_close(Engine *);
+char *mailcore_call(const Engine *, const char *, const char *);
 }
 
 namespace {
-// Takes ownership of a core string and parses it as JSON.
-QJsonDocument take(char *p) {
+QVariantMap take(char *p) {
     if (!p) return {};
     const QByteArray bytes(p);
     mailcore_free(p);
-    return QJsonDocument::fromJson(bytes);
+    return QJsonDocument::fromJson(bytes).object().toVariantMap();
 }
+
+QVariantMap ask(const Engine *engine, const QByteArray &method, const QByteArray &args) {
+    return take(engine ? mailcore_call(engine, method.constData(), args.constData()) : mailcore_open_error());
+}
+
+QByteArray json(const QVariantMap &args) { return QJsonDocument(QJsonObject::fromVariantMap(args)).toJson(QJsonDocument::Compact); }
+
+class Job : public QRunnable {
+public:
+    explicit Job(std::function<void()> f) : m_f(std::move(f)) {}
+    void run() override { m_f(); }
+
+private:
+    std::function<void()> m_f;
+};
 } // namespace
 
-MailBackend::MailBackend(QObject *parent) : QObject(parent) {}
-
-QString MailBackend::coreVersion() const {
-    return take(mailcore_version()).object().value("core").toString();
+MailBackend::MailBackend(const QString &dataDir, const QString &cacheDir, bool webView, QObject *parent)
+    : QObject(parent), m_engine(mailcore_open(dataDir.toUtf8().constData())), m_cacheDir(cacheDir), m_webView(webView) {
+    // Each waits on the network and not on the processor.
+    m_pool.setMaxThreadCount(8);
+    // Files handed to other apps last time are of no more use here.
+    QDir(cacheDir).removeRecursively();
 }
 
-QVariantMap MailBackend::providerFor(const QString &email) const {
-    return take(mailcore_provider_for_email(email.toUtf8().constData())).object().toVariantMap();
+MailBackend::~MailBackend() {
+    m_pool.clear();
+    // A job uses the engine until it returns. One that is still waiting for a server is not worth the wait:
+    // whatever it had to keep is on disk already, or was never done.
+    if (!m_pool.waitForDone(1500)) std::_Exit(0);
+    mailcore_close(m_engine);
 }
 
-QVariantList MailBackend::providers() const {
-    return take(mailcore_providers()).array().toVariantList();
+QString MailBackend::version() const { return QStringLiteral(APP_VERSION); }
+
+QString MailBackend::policy() const {
+    QFile f(QStringLiteral(":/assets/privacy-policy.txt"));
+    return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
 }
 
-QVariantMap MailBackend::findOtp(const QString &subject, const QString &text, const QString &fromName) const {
-    return take(mailcore_find_otp(subject.toUtf8().constData(), text.toUtf8().constData(),
-                                  fromName.toUtf8().constData())).object().toVariantMap();
+QVariantMap MailBackend::call(const QString &method, const QVariantMap &args) const { return ask(m_engine, method.toUtf8(), json(args)); }
+
+void MailBackend::request(const QString &method, const QVariantMap &args, const QJSValue &done) {
+    const Engine *engine = m_engine;
+    const int id = ++m_next;
+    m_waiting.insert(id, done);
+    const QByteArray m = method.toUtf8();
+    QByteArray a = json(args);
+    m_pool.start(new Job([this, engine, m, a, id]() mutable {
+        const QVariantMap answer = ask(engine, m, a);
+        a.fill('\0'); // it may have held a password; the copies Qt and QML made on the way here are theirs to drop
+        QMetaObject::invokeMethod(this, [this, id, answer]() { answered(id, answer); }, Qt::QueuedConnection);
+    }));
 }
 
-void MailBackend::fetchInbox(const QString &host, int port, const QString &security,
-                             const QString &user, const QString &password, int limit) {
-    if (m_busy) return;
-    m_busy = true;
-    emit busyChanged();
-    QPointer<MailBackend> self(this);
-    // Copies into the worker. The QByteArray copy is wiped after the call; the by-value QString capture is not
-    // (Qt gives no portable wipe for it), so this is hygiene, not a guarantee.
-    QtConcurrent::run([=]() {
-        QByteArray h = host.toUtf8(), s = security.toUtf8(), u = user.toUtf8(), p = password.toUtf8();
-        const QJsonObject r = take(mailcore_fetch_inbox(h.constData(), port, s.constData(), u.constData(),
-                                                        p.constData(), limit)).object();
-        p.fill('\0');
-        if (!self) return;
-        QMetaObject::invokeMethod(self.data(), [self, r]() {
-            if (!self) return;
-            self->m_busy = false;
-            emit self->busyChanged();
-            if (r.value("ok").toBool())
-                emit self->inboxLoaded(r.value("messages").toArray().toVariantList());
-            else
-                emit self->inboxFailed(r.value("error").toString());
-        }, Qt::QueuedConnection);
-    });
+void MailBackend::answered(int id, const QVariantMap &answer) {
+    QJSValue done = m_waiting.take(id);
+    QQmlEngine *q = property("engine").value<QQmlEngine *>();
+    if (!done.isCallable() || !q) return;
+    const QJSValue r = done.call({q->toScriptValue(answer)});
+    if (r.isError()) qWarning("%s: %s", qPrintable(r.property("lineNumber").toString()), qPrintable(r.toString()));
 }
+
+void MailBackend::copy(const QString &text) const { QGuiApplication::clipboard()->setText(text); }

@@ -1,125 +1,161 @@
-// SPDX-License-Identifier: UNLICENSED
 import QtQuick 2.12
 import QtQuick.Controls 2.12
-import QtQuick.Layouts 1.12
+import "."
 
-Flickable {
+// Adding an account: the address first, then what that provider needs. A provider that cannot work says so
+// before a password is typed. Servers are encrypted (TLS) or not offered.
+Page {
     id: page
-    property var backend
+    property var app
+    property bool first: false
+    property int step: 0            // 0 the address, 1 the sign-in
+    property bool manual: false
+    property var provider: null
     property string error: ""
-    signal signIn(string host, int port, string security, string user, string password)
+    property bool busy: false
+    property string username: ""
+    readonly property bool blocked: step === 1 && provider !== null && !!provider.unavailable
+    signal done()
 
-    // What the core knows about the typed address. Re-evaluated as the user types.
-    readonly property var lookup: backend ? backend.providerFor(email.text) : ({ found: false })
-    readonly property var provider: lookup.found ? lookup.provider : null
-    readonly property bool manual: !provider && email.text.indexOf("@") > 0
-    readonly property bool busy: backend ? backend.busy : false
-    readonly property bool canSignIn: password.text.length > 0 && !busy &&
-        (provider ? provider.signInSupported : (manual && host.text.length > 0 && Number(port.text) > 0))
+    title: step === 0 ? "Add an account" : provider ? provider.name : "Server settings"
+    subtitle: step === 0 ? "" : email.text.trim()
 
-    contentWidth: width
-    contentHeight: col.height + 32
-    clip: true
+    onBack: if (step === 1) { step = 0; reset() } else done()
 
-    ColumnLayout {
-        id: col
-        x: 16
-        y: 16
-        width: page.width - 32
-        spacing: 12
+    function reset() { provider = null; manual = false; error = ""; secret.text = ""; imapHost.text = ""; smtpHost.text = ""; user.text = "" }
 
-        Label { text: "You've got Mail"; font.pixelSize: 28; font.bold: true; color: "#1b1b1f" }
-        Label {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            color: "#5c5c66"
-            text: "Sign in with an app password over IMAP (implicit TLS). Nothing is sent anywhere except your mail server. No analytics."
+    // Signing in again to an account that is here: the same servers, a new password.
+    function begin(a) {
+        email.text = a.email
+        name_.text = a.name
+        next()
+        if (blocked || provider === null || a.imap !== (provider.imap || {}).host) {
+            servers("")
+            imapHost.text = a.imap
+            smtpHost.text = a.smtp || ""
         }
-
-        TextField {
-            id: email
-            Layout.fillWidth: true
-            placeholderText: "Email address"
-            inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoPredictiveText
-            objectName: "email"
+    }
+    function next() {
+        reset()
+        var found = app.backend.call("lookup", { email: email.text })
+        username = found.username
+        provider = found.provider || null
+        step = 1
+        if (!provider) servers("Couldn\u2019t find mail servers for " + email.text.split("@").pop().trim() + ". Check the address, or enter the servers below.")
+    }
+    function servers(why) {
+        var domain = email.text.split("@").pop().trim()
+        manual = true
+        error = why
+        if (provider && provider.imap) { imapHost.text = provider.imap.host; imapPort.text = provider.imap.port; imapTls.on = provider.imap.security === "sslTls" }
+        else if (domain) imapHost.text = "imap." + domain
+        if (provider && provider.smtp) { smtpHost.text = provider.smtp.host; smtpPort.text = provider.smtp.port; smtpTls.on = provider.smtp.security === "sslTls" }
+        else if (domain) smtpHost.text = "smtp." + domain
+        user.text = username || email.text.trim()
+    }
+    function signIn() {
+        error = ""
+        busy = true
+        var typed = secret.text
+        var a = { email: email.text, name: name_.text, password: typed, auth: provider ? provider.auth : "password", provider: provider ? provider.id : "" }
+        if (manual) {
+            a.username = user.text
+            a.imap = { host: imapHost.text, port: Number(imapPort.text), security: imapTls.on ? "sslTls" : "startTls" }
+            a.smtp = { host: smtpHost.text, port: Number(smtpPort.text), security: smtpTls.on ? "sslTls" : "startTls" }
+        } else {
+            a.username = username
+            a.imap = provider.imap
+            a.smtp = provider.smtp
         }
+        app.backend.request("sign_in", a, function (r) {
+            busy = false
+            if (!r.ok || r.refused) { error = r.refused || r.error; return }
+            secret.text = ""
+            app.signedIn(r.account)
+        })
+    }
 
-        // Provider verdict: a glyph AND a word, never colour alone.
-        Label {
-            visible: provider !== null
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            objectName: "providerNote"
-            text: provider ? (provider.signInSupported
-                      ? "✓ " + provider.name + ": supported (" + provider.auth.join(" / ") + ")"
-                      : "✗ " + provider.name + ": not available in this port yet. " +
-                        (provider.unsupportedReason ? provider.unsupportedReason
-                         : "It needs sign-in with the provider (OAuth) or JMAP, which are not ported."))
-                  : ""
-        }
-        Repeater {
-            model: provider && provider.signInSupported ? provider.setupSteps : []
-            delegate: Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                color: "#5c5c66"
-                text: (index + 1) + ". " + modelData
+    Flickable {
+        id: scroll
+        anchors { left: parent.left; right: parent.right; top: parent.top; bottom: foot.top }
+        contentHeight: form.height + 48
+        clip: true
+        Column {
+            id: form
+            x: Theme.gutter + 8
+            width: Math.min(scroll.width - 2 * x, 520)
+            topPadding: 24
+            spacing: 6
+
+            LineField { id: email; objectName: "email"; visible: page.step === 0; width: parent.width; placeholderText: "you@example.com"; inputMethodHints: Qt.ImhEmailCharactersOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText; onAccepted: if (foot.ready) page.next() }
+            LineField { id: name_; objectName: "name"; visible: page.step === 0; width: parent.width; placeholderText: "Your name, as people see it" }
+
+            T { visible: page.step === 0; width: parent.width; topPadding: 28; bottomPadding: 14; horizontalAlignment: Text.AlignHCenter; text: "WORKS WITH"; color: Theme.navy; font.pixelSize: 14; font.letterSpacing: 0.5 }
+            ListView {
+                id: strip
+                visible: page.step === 0
+                x: -form.x; width: scroll.width; height: 56
+                orientation: ListView.Horizontal
+                leftMargin: form.x; rightMargin: form.x
+                spacing: 14
+                model: page.app ? page.app.providers.filter(function (p) { return !p.unavailable }) : []
+                delegate: AbstractButton {
+                    width: 56; height: 56
+                    Accessible.name: modelData.name
+                    ToolTip.visible: hovered; ToolTip.text: modelData.name
+                    onClicked: { var at = email.text.split("@")[0]; email.text = at + "@" + modelData.domain; if (!at) { email.cursorPosition = 0; email.forceActiveFocus() } }
+                    background: Rectangle { radius: 28; color: "white"; border.color: "#d9d9d9" }
+                    contentItem: Item {
+                        Icon { id: mark; anchors.centerIn: parent; size: 26; tint: ""; name: "provider_" + modelData.id; visible: status === Image.Ready }
+                        T { anchors.centerIn: parent; visible: !mark.visible; text: modelData.name[0]; font.family: Theme.bold.name; font.pixelSize: 20; color: ({ yahoo: "#6001d2", fastmail: "#0067b9", yandex: "#fc3f1d" })[modelData.id] || Theme.navy }
+                    }
+                }
             }
-        }
-        Label {
-            visible: provider && provider.signInSupported && provider.appPasswordUrl
-            Layout.fillWidth: true
-            wrapMode: Text.WrapAnywhere
-            color: "#3b3bd6"
-            text: provider && provider.appPasswordUrl ? "App password page: " + provider.appPasswordUrl : ""
-        }
+            T { visible: page.step === 0; width: parent.width; topPadding: 22; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap; font.pixelSize: 13; color: Theme.sheetInkDim; text: "\u2026and any provider with IMAP, such as your company\u2019s server." }
 
-        // Unknown domain: enter the server by hand. Implicit TLS only; there is no "plain" option.
-        ColumnLayout {
-            visible: manual
-            Layout.fillWidth: true
-            Label { text: "Unknown provider: enter your IMAP server (TLS, usually port 993)"; wrapMode: Text.Wrap; Layout.fillWidth: true }
-            TextField { id: host; Layout.fillWidth: true; placeholderText: "imap.example.org"; objectName: "host" }
-            TextField { id: port; Layout.fillWidth: true; placeholderText: "993"; text: "993"; inputMethodHints: Qt.ImhDigitsOnly; objectName: "port" }
-        }
-
-        TextField {
-            id: password
-            Layout.fillWidth: true
-            placeholderText: "App password"
-            echoMode: TextInput.Password
-            inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-            objectName: "password"
-        }
-        Label {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            color: "#5c5c66"
-            text: "The password is kept in memory for this session only. It is not saved to disk (Ubuntu Touch has no hardware-backed keystore to put it in)."
-        }
-
-        Button {
-            id: go
-            objectName: "signIn"
-            Layout.fillWidth: true
-            text: busy ? "Signing in…" : "Sign in"
-            enabled: canSignIn
-            onClicked: {
-                var h = provider ? provider.imap.host : host.text
-                var p = provider ? provider.imap.port : Number(port.text)
-                var sec = provider ? provider.imap.security : "sslTls"
-                page.signIn(h, p, sec, email.text.trim(), password.text)
-                password.text = ""    // do not keep the secret in a text field after handing it over
+            // ---- step two ----
+            T { objectName: "unavailable"; visible: page.blocked; width: parent.width; wrapMode: Text.Wrap; color: Theme.danger; text: page.provider && page.provider.unavailable ? page.provider.unavailable : "" }
+            Repeater {
+                model: page.step === 1 && page.provider && !page.blocked ? page.provider.steps : []
+                Row {
+                    width: form.width
+                    topPadding: 8
+                    T { width: 24; text: index + 1; color: Theme.navy; font.family: Theme.bold.name; font.pixelSize: 15 }
+                    T { width: parent.width - 24; wrapMode: Text.Wrap; font.pixelSize: 15; lineHeight: 1.15; text: modelData }
+                }
             }
+            TextAction { visible: page.step === 1 && !page.blocked && !!page.provider && !!page.provider.url; text: "Create an app password"; onClicked: Qt.openUrlExternally(page.provider.url) }
+            LineField { id: secret; objectName: "password"; visible: page.step === 1 && !page.blocked; width: parent.width; echoMode: TextInput.Password; placeholderText: page.provider ? page.provider.secretLabel : "Password"; inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase; onAccepted: if (foot.ready) page.signIn() }
+            T {
+                objectName: "storage"
+                visible: page.step === 1 && !page.blocked; width: parent.width; topPadding: 8; wrapMode: Text.Wrap; font.pixelSize: 13; color: Theme.sheetInkDim
+                text: "Kept on this phone in a folder other apps can\u2019t open. Ubuntu Touch has no keychain, so it isn\u2019t encrypted."
+            }
+
+            Column {
+                visible: page.step === 1 && page.manual && !page.blocked
+                width: parent.width
+                T { topPadding: 22; text: "INCOMING (IMAP)"; color: Theme.navy; font.pixelSize: 14; font.letterSpacing: 0.5 }
+                LineField { id: imapHost; objectName: "imapHost"; width: parent.width; placeholderText: "imap.example.com"; inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase }
+                Row { spacing: 16; LineField { id: imapPort; objectName: "imapPort"; width: 80; text: "993"; inputMethodHints: Qt.ImhDigitsOnly } SecurityChoice { id: imapTls; onChosen: imapPort.text = on ? "993" : "143" } }
+                LineField { id: user; objectName: "username"; width: parent.width; placeholderText: "Username (usually your address)"; inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText }
+                T { topPadding: 22; text: "SENDING (SMTP)"; color: Theme.navy; font.pixelSize: 14; font.letterSpacing: 0.5 }
+                LineField { id: smtpHost; objectName: "smtpHost"; width: parent.width; placeholderText: "smtp.example.com"; inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase }
+                T { visible: smtpHost.text.trim() === ""; topPadding: 6; width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 13; color: Theme.sheetInkDim; text: "Without a sending server this account can only read mail." }
+                Row { spacing: 16; LineField { id: smtpPort; objectName: "smtpPort"; width: 80; text: "465"; inputMethodHints: Qt.ImhDigitsOnly } SecurityChoice { id: smtpTls; onChosen: smtpPort.text = on ? "465" : "587" } }
+            }
+            T { objectName: "error"; visible: page.error !== ""; width: parent.width; topPadding: 14; wrapMode: Text.Wrap; font.pixelSize: 15; color: Theme.danger; text: page.error; onVisibleChanged: if (visible) toEnd.restart() }
+            Timer { id: toEnd; interval: 60; onTriggered: scroll.contentY = Math.max(0, scroll.contentHeight - scroll.height) }
         }
-        Label {
-            visible: page.error.length > 0
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            objectName: "error"
-            color: "#1b1b1f"
-            font.bold: true
-            text: "⚠ Could not sign in: " + page.error
-        }
+    }
+    Footer {
+        id: foot
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        primary: page.busy ? "Checking" : page.step === 0 ? "Continue" : page.blocked ? "Go back" : "Sign in"
+        secondary: page.busy ? "" : page.step === 0 ? "Privacy policy" : page.blocked || page.manual ? "" : "Server settings"
+        ready: !page.busy && (page.step === 0 ? /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.text.trim())
+                              : page.blocked || (secret.text !== "" && (!page.manual || imapHost.text.trim() !== "")))
+        onAccepted: page.step === 0 ? page.next() : page.blocked ? page.back() : page.signIn()
+        onOther: page.step === 0 ? page.app.open("PrivacyPage.qml", {}) : page.servers("")
     }
 }

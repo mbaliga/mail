@@ -1,9 +1,11 @@
 [Desktop Entry]
 Name=You've got Mail
-Comment=Local-first mail (early Ubuntu Touch port)
+Comment=Email for IMAP
 Exec=youvegotmail
-Icon=assets/logo.svg
+Icon=assets/logo.png
 Terminal=false
 Type=Application
+StartupNotify=true
 X-Lomiri-Touch=true
 X-Ubuntu-Touch=true
+X-Lomiri-Splash-Color=#1F3355

@@ -1,0 +1,43 @@
+Last updated: 22 December 2026
+
+You've got Mail for Ubuntu Touch is an email app made by A System of Cells.
+
+THE SHORT VERSION
+
+A System of Cells receives nothing from the app. There is no server of ours that it talks to, no account with us, no advertising and no analytics. The app talks to your mail server and to nobody else, except as listed here.
+
+WHAT THE APP CONTACTS, AND WHAT IT SENDS
+
+Your mail servers (IMAP and SMTP), when mail is checked, when you act on mail, when you search the server and when you send. They receive your username and password, the commands that read and change your mail, and every message you send with its recipients and files.
+
+The senders of your mail, only if you tap Load on a message. Its pictures are then fetched from wherever the sender keeps them, which tells them your network address and that the message was opened. Pictures that look like tracking pixels are never fetched.
+
+Web pages, when you tap a link. Your browser opens them; the app never follows a link by itself.
+
+ENCRYPTION ON THE WAY
+
+Every connection to a mail server is encrypted with TLS, and the server's certificate and name are checked. The app has no way to connect without encryption.
+
+YOUR PASSWORD
+
+Ubuntu Touch has no keychain that an app like this one can use. Your password is kept in a file of its own in the app's private folder. Other apps from the OpenStore cannot open that folder, and the phone's lock guards it from anyone holding the phone. The file itself is not encrypted: someone who can unlock the phone, or connect to it with developer mode on, could read it. Use an app password where your provider offers one, so that you can revoke it by itself.
+
+YOUR MAIL ON THIS PHONE
+
+Messages, drafts and unsent mail are kept in the same private folder, so that you can read and search without a connection. They are not encrypted by the app either. A file you open from a message is put in the app's temporary folder and handed to the app you choose; the temporary folder is emptied when the app next starts.
+
+DELETING YOUR DATA
+
+Remove an account in Settings: its mail, drafts, unsent messages and password are deleted from the phone. Nothing is deleted from your mail server. Uninstalling the app does not by itself delete its folder on every version of Ubuntu Touch, so remove your accounts first.
+
+To take back access you granted, revoke the app password at your provider. We hold no data of yours, so there is nothing for us to delete.
+
+CHILDREN
+
+You've got Mail is not directed at children, and we collect no personal information from anyone.
+
+CHANGES AND CONTACT
+
+If this policy changes, the date at the top changes and the new text comes with the app.
+
+Questions: youvegotmail@asystemofcells.com

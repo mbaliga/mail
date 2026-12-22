@@ -1,18 +1,19 @@
-// SPDX-License-Identifier: UNLICENSED
-// Entry point: binds the real backend (context property set in cpp/main.cpp) to the UI.
 import QtQuick 2.12
 import QtQuick.Window 2.12
 
+// Binds the real backend (set in cpp/main.cpp) to the pages.
 Window {
     id: win
     visible: true
-    width: 360
-    height: 720
+    width: 400
+    height: 760
     title: "You've got Mail"
-    color: "#f6f5f1"
-
+    color: "#000000"
     AppUi {
         anchors.fill: parent
+        webView: mailBackend.webView
+        // The on-screen keyboard covers the window; what is being typed must stay above it.
+        keyboard: Qt.inputMethod.visible ? Qt.inputMethod.keyboardRectangle.height / uiScale : 0
         backend: mailBackend
     }
 }

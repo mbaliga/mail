@@ -1,10 +1,10 @@
 {
     "name": "youvegotmail.asoc",
     "title": "You've got Mail",
-    "description": "Local-first mail. Sign in over IMAP with an app password; no analytics, no cloud relay. Early port: read-only inbox.",
-    "version": "0.1.0",
-    "maintainer": "OWNER-FILL <owner-fill@example.invalid>",
-    "framework": "ubuntu-sdk-20.04",
+    "description": "Email for IMAP. Talks only to your mail server. No account with us, no analytics.",
+    "version": "@APP_VERSION@",
+    "maintainer": "A System of Cells <hello@asystemofcells.com>",
+    "framework": "@CLICK_FRAMEWORK@",
     "architecture": "@CLICK_ARCH@",
     "hooks": {
         "youvegotmail": {

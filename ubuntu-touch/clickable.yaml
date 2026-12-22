@@ -1,8 +1,11 @@
 # Clickable build for You've got Mail (Ubuntu Touch). Pinned in .github/workflows/ubuntu-touch.yml
-# (clickable-ut==8.10.0 knows ubuntu-sdk-16.04 / 20.04 only; 20.04 is also what UBports focal devices run).
 clickable_minimum_required: 8.0.0
 builder: cmake
+# Runs on 20.04 and, on 64-bit phones, on 24.04-1.x too. CI also builds with CLICKABLE_FRAMEWORK=ubuntu-touch-24.04-1.x.
 framework: ubuntu-sdk-20.04
+dependencies_target:
+  - libsqlite3-dev
+  - libqt5svg5-dev
 kill: youvegotmail
 # The Rust core is built by CMake (cargo). The click build image needs a Rust toolchain; install it once.
 # rustup is fetched from static.rust-lang.org over HTTPS; stable channel (Cargo.lock is committed and used with --locked).
