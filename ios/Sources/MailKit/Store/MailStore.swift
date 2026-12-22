@@ -67,6 +67,8 @@ public struct Message: Equatable, Identifiable, Sendable {
     public var text: String?
     var html: String?
 
+    /// The folder it is in as far as the person is concerned.
+    public var here: Int64 { movedTo ?? mailbox }
     public var seen: Bool { flags.contains(.seen) }
     public var starred: Bool { flags.contains(.flagged) }
     public var who: String { from?.displayName() ?? "(no sender)" }
@@ -339,7 +341,7 @@ final class MailStore: @unchecked Sendable {
 
     func queue(_ token: Int64, _ m: Message, _ kind: String, add: MailFlags = [], remove: MailFlags = [], dest: Int64? = nil, destRole: String? = nil, due: Date) throws {
         try db.run("INSERT INTO op(token, account, message, kind, add_flags, remove_flags, dest, dest_role, origin, due) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                   [.int(token), .text(m.account), .int(m.id), .text(kind), .int(add.rawValue), .int(remove.rawValue), .init(dest), .init(destRole), .int(m.movedTo ?? m.mailbox), Self.time(due)])
+                   [.int(token), .text(m.account), .int(m.id), .text(kind), .int(add.rawValue), .int(remove.rawValue), .init(dest), .init(destRole), .int(m.here), Self.time(due)])
     }
     func nextToken() throws -> Int64 { try db.rows("SELECT COALESCE(MAX(token), 0) + 1 FROM op")[0][0].int }
     private static let opColumns = "SELECT op.id, op.message, m.uid, m.mailbox, op.kind, op.add_flags, op.remove_flags, op.dest, op.dest_role, op.attempts, op.done, op.origin FROM op JOIN message m ON m.id = op.message"

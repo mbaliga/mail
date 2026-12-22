@@ -1,8 +1,7 @@
 # XcodeGen spec. `xcodegen generate` writes YouveGotMail.xcodeproj (git-ignored; CI regenerates it).
 name: YouveGotMail
 options:
-  # no bundleIdPrefix: XcodeGen would auto-generate com.asoc.YouveGotMail and shadow ios/Config/Base.xcconfig,
-  # the single place the bundle id (com.asoc.youvegotmail) lives.
+  # No bundleIdPrefix: it would shadow Config/Base.xcconfig, the one place the bundle id lives.
   deploymentTarget:
     iOS: "17.0"
 configFiles:
@@ -19,6 +18,10 @@ targets:
       - App/Sources
       - path: App/Resources
         excludes: ["Info.plist"]
+      # The Android app's own fonts, not a second copy of them.
+      - path: ../app/src/main/res/font
+        includes: ["hyle_grotesk_regular.ttf", "hyle_grotesk_medium.ttf", "hyle_grotesk_bold.ttf"]
+        buildPhase: resources
     dependencies:
       - package: MailKit
         product: MailKit
@@ -26,10 +29,17 @@ targets:
       path: App/Resources/Info.plist
       properties:
         CFBundleDisplayName: You've got Mail
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UIAppFonts: [hyle_grotesk_regular.ttf, hyle_grotesk_medium.ttf, hyle_grotesk_bold.ttf]
         UILaunchScreen: {}
+        # The app has one look, a black bar over a white sheet, as on Android.
+        UIUserInterfaceStyle: Light
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: false
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        # Mail protocols run over TLS using the OS's own crypto: standard, exempt encryption.
-        # Owner: confirm this answer at App Store Connect export-compliance time.
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # TLS by the system's own libraries is exempt encryption. The answer is the owner's to confirm at App Store Connect.
         ITSAppUsesNonExemptEncryption: false
         # No ATS exceptions: nothing in this app speaks cleartext.
     settings:
@@ -37,6 +47,7 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: App/Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: App/Resources/YouveGotMail.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   YouveGotMailTests:
     type: bundle.unit-test
     platform: iOS
@@ -48,10 +59,22 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.asoc.youvegotmail.tests
         PRODUCT_NAME: YouveGotMailTests
+  # The app itself, driven on screen against the test mail server.
+  YouveGotMailUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [App/UITests]
+    dependencies:
+      - target: YouveGotMail
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.asoc.youvegotmail.uitests
+        PRODUCT_NAME: YouveGotMailUITests
 schemes:
   YouveGotMail:
     build:
       targets:
         YouveGotMail: all
     test:
-      targets: [YouveGotMailTests]
+      targets: [YouveGotMailTests, YouveGotMailUITests]

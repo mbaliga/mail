@@ -1,24 +1,22 @@
 name: iOS
 
-# The iOS port ("You've got Mail" for iPhone/iPad) builds ONLY here - there is no Mac in the
-# development container. EVIDENCE CLASS: CI-LANE-WRITTEN until a run is seen.
+# You've got Mail for iPhone and iPad.
 #
-#   swift-core-linux  Swift 6.0 on Linux: the portable MailKit core (everything but Net/) + its tests.
-#   ios-macos         macos-latest: MailKit tests (this also compiles the Network.framework layer),
-#                     XcodeGen -> xcodebuild for the iOS Simulator (unsigned), app unit tests, and an
-#                     unsigned .app zip kept only on tags.
-#   ios-release       Tags only, behind the `ios-release` environment (approval + secrets live there):
-#                     signed archive + .ipa. Nothing signing-related is in the repo.
+#   swift-core-linux  Swift 6.0 on Linux: MailKit without its Apple connector, against a real Dovecot.
+#   ios-macos         MailKit again with the connector, over TLS and STARTTLS; then the app for the simulator, its
+#                     unit tests, and the app driven on an iPhone and an iPad against the same server. Unsigned.
+#   ios-release       Tags only, behind the `ios-release` environment (approval and secrets live there):
+#                     signed archive and .ipa. Nothing to do with signing is in the repo.
 #
-# Private repo: macOS minutes are billed at a multiple of Linux minutes. The macOS jobs therefore
-# only run for ios/ changes, tags and manual dispatch.
+# macOS minutes cost a multiple of Linux minutes, so these run only for changes that can touch the iOS app, for
+# tags, and by hand.
 on:
   push:
     branches: [main]
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "scripts/**", "mail-core/src/main/kotlin/dev/aarso/mail/discovery/**", ".github/workflows/ios.yml"]
     tags: ["ios-v*"]
   pull_request:
-    paths: ["ios/**", ".github/workflows/ios.yml"]
+    paths: ["ios/**", "scripts/**", "mail-core/src/main/kotlin/dev/aarso/mail/discovery/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
 
 concurrency:
@@ -81,21 +79,33 @@ jobs:
 
   ios-macos:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Select Xcode
+      # The image's own default Xcode: App Store Connect wants the newest SDK, not an old one.
+      - name: Versions
         run: |
-          # Prefer the newest installed Xcode 16.x; fall back to whatever the image selected.
-          X=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1 || true)
-          if [ -n "$X" ]; then sudo xcode-select -s "$X/Contents/Developer"; fi
           xcodebuild -version
           swift --version
 
-      - name: MailKit tests (macOS; compiles the Network.framework layer too)
+      - name: Start a real mail server
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install dovecot 2>&1 | tail -3
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install aiosmtpd==1.4.6
+          sudo env "PATH=$RUNNER_TEMP/venv/bin:$(brew --prefix dovecot)/sbin:$(brew --prefix dovecot)/bin:$PATH" bash scripts/dovecot-test-server.sh start /tmp/ygm-mail
+          python3 scripts/seed-test-mail.py /tmp/ygm-mail
+          # This runner now trusts the server's throwaway root, as it would a provider's.
+          sudo security authorizationdb write com.apple.trust-settings.admin allow
+          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain /tmp/ygm-mail/tls/ca.pem
+
+      - name: MailKit tests, over TLS with the app's own connector
         working-directory: ios
-        run: swift test
+        run: |
+          set -o pipefail
+          MAIL_DOVECOT=/tmp/ygm-mail swift test 2>&1 | tee /tmp/tests.log
+          # Skipped would look green.
+          grep -q "testSignsInOverTlsAndStartTlsAndAWrongPasswordIsSaidToBeOne\]' passed" /tmp/tests.log
 
       - name: Install XcodeGen (pinned, checksum-verified)
         run: |
@@ -109,27 +119,63 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      # Ad-hoc signed (identity "-", no team/profile): a fully unsigned app has no application-identifier
+      - name: An iPhone and an iPad that trust the test server
+        run: |
+          pick() { xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          for rt in sorted((r for r in d if 'iOS' in r), key=lambda r:[int(x) for x in r.split('iOS-')[1].split('-')], reverse=True):
+              for dev in d[rt]:
+                  if dev['name'].startswith('$1'): print(dev['udid']); raise SystemExit
+          "; }
+          IPHONE=$(pick 'iPhone'); IPAD=$(pick 'iPad'); test -n "$IPHONE" -a -n "$IPAD"
+          echo "IPHONE=$IPHONE" >> "$GITHUB_ENV"; echo "IPAD=$IPAD" >> "$GITHUB_ENV"
+          for d in $IPHONE $IPAD; do
+            xcrun simctl boot "$d"
+            xcrun simctl bootstatus "$d" > /dev/null
+            xcrun simctl keychain "$d" add-root-cert /tmp/ygm-mail/tls/ca.pem
+            # The tests type: no hardware keyboard, no "slide to type" welcome.
+            xcrun simctl spawn "$d" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
+          done
+
+      # Ad-hoc signed (identity "-", no team or profile): a fully unsigned app has no application-identifier
       # entitlement, so the Keychain refuses every call with errSecMissingEntitlement (-34018).
-      - name: Build + test for the iOS Simulator (ad-hoc signed)
+      - name: Build for the simulator
         working-directory: ios
         run: |
           set -o pipefail
-          DEST=$(xcrun simctl list devices available -j | python3 -c "
-          import json,sys
-          d=json.load(sys.stdin)['devices']
-          for rt in sorted(d, reverse=True):
-              if 'iOS' in rt:
-                  for dev in d[rt]:
-                      if dev['name'].startswith('iPhone') and dev['isAvailable']:
-                          print(dev['udid']); raise SystemExit
-          ")
-          test -n "$DEST"
-          xcodebuild test \
-            -project YouveGotMail.xcodeproj -scheme YouveGotMail \
-            -destination "id=$DEST" \
+          xcodebuild build-for-testing \
+            -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPHONE" \
             -derivedDataPath build/DerivedData \
-            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO 2>&1 | tee /tmp/build.log | grep -E "error:|warning: .*App/|BUILD" | sort -u || { tail -40 /tmp/build.log; exit 1; }
+
+      - name: The app on an iPhone, first run to a sent message
+        working-directory: ios
+        run: |
+          set -o pipefail
+          mkdir -p /tmp/shots
+          TEST_RUNNER_SHOTS=/tmp/shots xcodebuild test-without-building \
+            -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPHONE" -derivedDataPath build/DerivedData 2>&1 | tee /tmp/ui.log | grep -E "error:|passed|failed|Test Suite|never came" || { tail -60 /tmp/ui.log; exit 1; }
+      - name: And on an iPad
+        working-directory: ios
+        run: |
+          set -o pipefail
+          TEST_RUNNER_SHOTS=/tmp/shots xcodebuild test-without-building \
+            -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPAD" -derivedDataPath build/DerivedData \
+            -only-testing:YouveGotMailUITests 2>&1 | tee /tmp/ui.log | grep -E "error:|passed|failed|Test Suite|never came" || { tail -60 /tmp/ui.log; exit 1; }
+
+      # Temporary, on pull requests only: a small picture of each page in the log, to be looked at.
+      - name: Pictures
+        if: always() && github.event_name == 'pull_request'
+        run: |
+          for f in $(ls -tr /tmp/shots/*.png); do
+            sips -s format jpeg -s formatOptions 45 -Z 1000 "$f" --out /tmp/p.jpg > /dev/null
+            echo "PICTURE $(basename "$f" .png)"; base64 -i /tmp/p.jpg | tr -d '\n'; echo
+          done
+
+      - name: What the mail server had to say
+        if: failure()
+        run: sudo tail -40 /tmp/ygm-mail/dovecot.log /tmp/ygm-mail/smtp.log || true
 
       - name: Zip the unsigned simulator .app
         if: startsWith(github.ref, 'refs/tags/ios-v')

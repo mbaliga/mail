@@ -460,7 +460,7 @@ public final class MailEngine: @unchecked Sendable {
             var count = 0, label = ""
             for id in ids {
                 guard let m = try store.message(id) else { continue }
-                let here = m.movedTo ?? m.mailbox
+                let here = m.here
                 func flags(_ add: MailFlags, _ remove: MailFlags, _ l: String) throws {
                     let after = m.flags.subtracting(remove).union(add)
                     guard after != m.flags else { return }

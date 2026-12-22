@@ -1,11 +1,7 @@
-// The ONE place the iOS identity lives. Owner follow-ups are listed in docs/PORTING_PLAN.md.
-//
-// Bundle id: owner ruling 2026-11-17 - Apple ids are com.asoc.<appname>. The Android rename branch
-// already uses com.asoc.youvegotmail, so the iOS id matches it. NAMES.md (outside this repo) needs
-// the matching row before this ships (plan rule R11).
+// The one place the iOS identity lives. The bundle id is permanent once the app is on App Store Connect.
 PRODUCT_BUNDLE_IDENTIFIER = com.asoc.youvegotmail
 PRODUCT_NAME = YouveGotMail
-MARKETING_VERSION = 0.1.0
+MARKETING_VERSION = 1.0.0
 CURRENT_PROJECT_VERSION = 1
 IPHONEOS_DEPLOYMENT_TARGET = 17.0
 SWIFT_VERSION = 5.0
