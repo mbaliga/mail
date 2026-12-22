@@ -1,39 +1,54 @@
-# You've got Mail - iOS
+# You've got Mail for iPhone and iPad
 
-Native SwiftUI app over **MailKit**, a Foundation-only Swift port of the portable parts of `:mail-core`.
-Plan, ledger and owner follow-ups: [`../docs/PORTING_PLAN.md`](../docs/PORTING_PLAN.md).
+A SwiftUI app over **MailKit**, a Swift port of the portable parts of `:mail-core`. Foundation, Network.framework and
+the system's SQLite; no third-party packages. iOS 17 and later.
 
-**Status: early, unverified.** Nothing here has been compiled against an Apple SDK or run on an iPhone.
-See the evidence labels in the plan. What the first build can do (once it compiles): sign in to a
-provider that accepts an **app password over IMAP with implicit TLS** (iCloud, Yahoo, AOL, Gmail with an
-app password, GMX, Posteo), show the newest 50 envelopes with an unread headline, and pick out
-verification codes from subjects. No sending, no search, no store, no OAuth yet.
+Add an account with an app password (or a password), an inbox that syncs and is kept, read, compose with files,
+reply, forward, send, archive, trash, star, mark read, undo, search here and on the server, folders, drafts.
 
-## Layout
-```
-Package.swift            MailKit package (iOS 17 / macOS 14); `swift test` runs on Linux too
-Sources/MailKit/         Mime/ Imap/ Intel/ Discovery/ AI/   - pure Foundation
-                         Net/                                - Network.framework, compiled only on Apple
-Tests/MailKitTests/      vectors lifted from the Kotlin tests
-App/Sources, App/Resources, App/Tests   SwiftUI app, privacy manifest, entitlements, app tests
-Config/Base.xcconfig     bundle id + versions (the ONE place the identity lives)
-project.yml              XcodeGen spec; the .xcodeproj is generated, never committed
-docs/OWNER_VERIFY.md     what only a person with an iPhone can confirm
-```
+## Not here
+- Signing in on Google's or Microsoft's own page, JMAP and POP3. Gmail works with an app password; providers that
+  cannot work say so before a password is typed.
+- New mail while the app is closed: it checks when it is opened and every three minutes while it is on screen. There
+  are no notifications.
+- Conversations: messages are listed one by one.
+- The Android app's rules, snooze, assistant and server filters.
+- Being the default mail app: Apple grants that entitlement on request.
+
+## Where things are
+| | |
+|---|---|
+| `Sources/MailKit/Net` | `Connector`: hands back an encrypted stream or an error. `AppleConnector` is the only one in the app: TLS from the first byte, or STARTTLS done underneath everything else |
+| `Sources/MailKit/{Imap,Smtp,Mime,Intel,Discovery}` | the protocols, reading and writing messages, the HTML sanitiser, one-time codes, the provider table |
+| `Sources/MailKit/{Store,Sync}` | the SQLite store and `MailEngine`, the app without its screens |
+| `App/Sources` | the pages, the Keychain |
+| `Config/Base.xcconfig` | bundle id and versions, the one place for them |
+| `project.yml` | XcodeGen's input; the `.xcodeproj` is generated and not kept |
+
+`MailEngine` and `ubuntu-touch/core/src/engine.rs` are the same design in two languages. `scripts/html-cases.json`
+holds both sanitisers to the same answers. `ProvidersTable.swift` and the icons are written from the Android app by
+`scripts/port-providers.py` and `scripts/port-icons.py`; CI fails when they differ. The fonts are Android's own files.
+
+## What guards what
+- The password is in the Keychain, on this device only (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
+- Mail is in the app's container, encrypted by iOS while the device is locked, and left out of backups.
+- A message is shown in a web view that runs no scripts, keeps nothing, and is told by a content policy to load
+  nothing. "Load" allows that message's pictures, over https; tracking pixels stay out.
+- The app writes no log.
 
 ## Build
 ```
 cd ios
-swift test                       # core tests (Linux or macOS)
-xcodegen generate                # macOS only
-xcodebuild test -project YouveGotMail.xcodeproj -scheme YouveGotMail \
-  -destination 'platform=iOS Simulator,name=iPhone 16' CODE_SIGNING_ALLOWED=NO
+swift test                 # MailKit; Linux needs libsqlite3-dev
+xcodegen generate          # macOS
+xcodebuild test -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
-CI does the same on GitHub Actions: `.github/workflows/ios.yml`.
+`MAIL_DOVECOT=<dir>` after `scripts/dovecot-test-server.sh start <dir>` runs MailKit against a real server.
+`.github/workflows/ios.yml` does all of it, and drives the app on a simulated iPhone and iPad.
 
-## Privacy
-No analytics, no telemetry, no tracking SDKs; `PrivacyInfo.xcprivacy` declares no tracking and no
-collected data. The password goes only to your mail provider over TLS and is stored in this device's
-Keychain, not synced. **The one exception**: if you install through TestFlight or the App Store and have
-turned on "Share With App Developers", Apple (not this app) collects crash reports and gives them to the
-developer. The app contains no code that does this and nothing else leaves the phone.
+## To put it on the App Store
+1. An Apple Developer Program membership.
+2. App ID `com.asoc.youvegotmail` (permanent once an app is made with it), a distribution certificate, an App Store
+   profile, and the app's record in App Store Connect.
+3. The GitHub environment `ios-release` with the secrets named in `.github/workflows/ios.yml`.
+4. A tag `ios-v1.0.0` makes the signed `.ipa`; uploading it is by hand.

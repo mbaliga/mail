@@ -223,19 +223,19 @@ final class MailStore: @unchecked Sendable {
         guard let host = r[i].optText, let s = Security(rawValue: r[i + 2].text) else { return nil }
         return Endpoint(host: host, port: Int(r[i + 1].int), security: s)
     }
-    private static func account(_ r: [Database.Value]) -> Account? {
+    private static func readAccount(_ r: [Database.Value]) -> Account? {
         guard let imap = endpoint(r, 6) else { return nil }
         return Account(id: r[0].text, email: r[1].text, name: r[2].text, provider: r[3].text, label: r[4].text, username: r[5].text, imap: imap, smtp: endpoint(r, 9), lastSync: r[12].int > 0 ? date(r[12]) : nil, error: r[13].optText)
     }
-    func accounts() throws -> [Account] { try db.rows(Self.accountColumns + " ORDER BY added").compactMap(Self.account) }
-    func account(_ id: String) throws -> Account? { try db.rows(Self.accountColumns + " WHERE id = ?", [.text(id)]).first.flatMap(Self.account) }
+    func accounts() throws -> [Account] { try db.rows(Self.accountColumns + " ORDER BY added").compactMap(Self.readAccount) }
+    func account(_ id: String) throws -> Account? { try db.rows(Self.accountColumns + " WHERE id = ?", [.text(id)]).first.flatMap(Self.readAccount) }
     func save(_ a: Account) throws {
         try db.run("""
         INSERT INTO account(id, email, name, provider, label, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, added) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET name = excluded.name, provider = excluded.provider, label = excluded.label, username = excluded.username, imap_host = excluded.imap_host,
           imap_port = excluded.imap_port, imap_security = excluded.imap_security, smtp_host = excluded.smtp_host, smtp_port = excluded.smtp_port, smtp_security = excluded.smtp_security, error = NULL
-        """, [.text(a.id), .text(a.email), .text(a.name), .text(a.provider), .text(a.label), .text(a.username), .text(a.imap.host), .init(a.imap.port), .text(a.imap.security.rawValue),
-              .init(a.smtp?.host), .init(a.smtp?.port), .init(a.smtp?.security.rawValue), Self.time(Date())])
+        """, [.text(a.id), .text(a.email), .text(a.name), .text(a.provider), .text(a.label), .text(a.username), .text(a.imap.host), .whole(a.imap.port), .text(a.imap.security.rawValue),
+              .words(a.smtp?.host), .whole(a.smtp?.port), .words(a.smtp?.security.rawValue), Self.time(Date())])
     }
     func removeAccount(_ id: String) throws {
         try db.run("DELETE FROM account WHERE id = ?", [.text(id)])
@@ -249,12 +249,12 @@ final class MailStore: @unchecked Sendable {
     // MARK: folders
 
     private static let mailboxColumns = "SELECT id, account, raw, name, role, uid_validity, floor, complete FROM mailbox"
-    private static func mailbox(_ r: [Database.Value]) -> Mailbox { Mailbox(id: r[0].int, account: r[1].text, raw: r[2].text, name: r[3].text, role: r[4].text, uidValidity: r[5].int, floor: r[6].int, complete: r[7].int != 0) }
+    private static func readMailbox(_ r: [Database.Value]) -> Mailbox { Mailbox(id: r[0].int, account: r[1].text, raw: r[2].text, name: r[3].text, role: r[4].text, uidValidity: r[5].int, floor: r[6].int, complete: r[7].int != 0) }
     func mailboxes(_ account: String) throws -> [Mailbox] {
-        try db.rows(Self.mailboxColumns + " WHERE account = ? ORDER BY CASE role WHEN 'inbox' THEN 0 WHEN 'flagged' THEN 1 WHEN 'drafts' THEN 3 WHEN 'sent' THEN 4 WHEN 'archive' THEN 5 WHEN 'all' THEN 6 WHEN 'junk' THEN 7 WHEN 'trash' THEN 8 ELSE 100 END, name COLLATE NOCASE", [.text(account)]).map(Self.mailbox)
+        try db.rows(Self.mailboxColumns + " WHERE account = ? ORDER BY CASE role WHEN 'inbox' THEN 0 WHEN 'flagged' THEN 1 WHEN 'drafts' THEN 3 WHEN 'sent' THEN 4 WHEN 'archive' THEN 5 WHEN 'all' THEN 6 WHEN 'junk' THEN 7 WHEN 'trash' THEN 8 ELSE 100 END, name COLLATE NOCASE", [.text(account)]).map(Self.readMailbox)
     }
-    func mailbox(_ id: Int64) throws -> Mailbox? { try db.rows(Self.mailboxColumns + " WHERE id = ?", [.int(id)]).first.map(Self.mailbox) }
-    func mailbox(_ account: String, role: String) throws -> Mailbox? { try db.rows(Self.mailboxColumns + " WHERE account = ? AND role = ? ORDER BY id LIMIT 1", [.text(account), .text(role)]).first.map(Self.mailbox) }
+    func mailbox(_ id: Int64) throws -> Mailbox? { try db.rows(Self.mailboxColumns + " WHERE id = ?", [.int(id)]).first.map(Self.readMailbox) }
+    func mailbox(_ account: String, role: String) throws -> Mailbox? { try db.rows(Self.mailboxColumns + " WHERE account = ? AND role = ? ORDER BY id LIMIT 1", [.text(account), .text(role)]).first.map(Self.readMailbox) }
     /// Where "archive" puts things: the server's archive folder, or on Gmail everything that isn't in the inbox.
     func archive(_ account: String) throws -> Mailbox? { try mailbox(account, role: "archive") ?? mailbox(account, role: "all") }
     /// Every folder there is now; the others are forgotten.
@@ -265,7 +265,7 @@ final class MailStore: @unchecked Sendable {
         }
     }
     func setWindow(_ mailbox: Int64, uidValidity: Int64, floor: Int64, complete: Bool) throws {
-        try db.run("UPDATE mailbox SET uid_validity = ?, floor = ?, complete = ? WHERE id = ?", [.int(uidValidity), .int(floor), .init(complete), .int(mailbox)])
+        try db.run("UPDATE mailbox SET uid_validity = ?, floor = ?, complete = ? WHERE id = ?", [.int(uidValidity), .int(floor), .flag(complete), .int(mailbox)])
     }
     /// The server renumbered this folder: nothing known about it can be matched to it any more.
     func forgetMessages(_ mailbox: Int64) throws {
@@ -294,8 +294,8 @@ final class MailStore: @unchecked Sendable {
         let refs = f.references.isEmpty ? [e.inReplyTo].compactMap { $0 } : f.references
         let added = try db.run("""
         INSERT OR IGNORE INTO message(account, mailbox, uid, flags, date, subject, from_name, from_address, people, message_id, refs, parts, files, l_subject, l_from, l_to) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-        """, [.text(account), .int(mailbox), .int(f.uid), .int(f.flags?.rawValue ?? 0), Self.time(f.received ?? e.date ?? Date(timeIntervalSince1970: 0)), .text(e.subject), .init(from?.name), .init(from?.address),
-              Self.json(People(to: e.to, cc: e.cc, replyTo: e.replyTo)), .init(e.messageId), .text(refs.joined(separator: " ")), Self.json(files + pictures), .init(files.count),
+        """, [.text(account), .int(mailbox), .int(f.uid), .int(f.flags?.rawValue ?? 0), Self.time(f.received ?? e.date ?? Date(timeIntervalSince1970: 0)), .text(e.subject), .words(from?.name), .words(from?.address),
+              Self.json(People(to: e.to, cc: e.cc, replyTo: e.replyTo)), .words(e.messageId), .text(refs.joined(separator: " ")), Self.json(files + pictures), .whole(files.count),
               .text(e.subject.lowercased()), Self.lower([from].compactMap { $0 }), Self.lower(e.to + e.cc)])
         guard added > 0 else { return nil }
         return try db.rows("SELECT id FROM message WHERE mailbox = ? AND uid = ?", [.int(mailbox), .int(f.uid)]).first?[0].int
@@ -303,25 +303,27 @@ final class MailStore: @unchecked Sendable {
 
     func saveBody(_ id: Int64, text: String, html: String?) throws {
         // Enough of a very long message; the rest can be searched for on the server.
-        try db.run("UPDATE message SET has_body = 1, text = ?, html = ?, preview = ?, l_text = ? WHERE id = ?", [.text(text), .init(html), .text(Html.preview(text)), .text(String(text.prefix(100_000)).lowercased()), .int(id)])
+        try db.run("UPDATE message SET has_body = 1, text = ?, html = ?, preview = ?, l_text = ? WHERE id = ?", [.text(text), .words(html), .text(Html.preview(text)), .text(String(text.prefix(100_000)).lowercased()), .int(id)])
     }
     func savePicture(_ message: Int64, cid: String, mime: String, bytes: Data) throws {
-        try db.run("INSERT OR REPLACE INTO picture(message, cid, mime, bytes) VALUES(?,?,?,?)", [.int(message), .text(cid), .text(mime), .init(bytes)])
+        try db.run("INSERT OR REPLACE INTO picture(message, cid, mime, bytes) VALUES(?,?,?,?)", [.int(message), .text(cid), .text(mime), .blob(bytes)])
     }
     func pictures(_ message: Int64) throws -> [String: (mime: String, bytes: Data)] {
-        Dictionary(try db.rows("SELECT cid, mime, bytes FROM picture WHERE message = ?", [.int(message)]).map { ($0[0].text, ($0[1].text, $0[2].data)) }, uniquingKeysWith: { a, _ in a })
+        var out: [String: (mime: String, bytes: Data)] = [:]
+        for r in try db.rows("SELECT cid, mime, bytes FROM picture WHERE message = ?", [.int(message)]) { out[r[0].text] = (r[1].text, r[2].data) }
+        return out
     }
 
     private static let messageColumns = "SELECT m.id, m.account, m.mailbox, m.uid, m.moved_to, m.flags, m.date, m.subject, m.from_name, m.from_address, m.people, m.message_id, m.refs, m.parts, m.has_body, m.preview"
-    private static func message(_ r: [Database.Value]) -> Message {
+    private static func readMessage(_ r: [Database.Value]) -> Message {
         Message(id: r[0].int, account: r[1].text, mailbox: r[2].int, uid: r[3].int, movedTo: r[4].optInt, flags: MailFlags(rawValue: r[5].int), date: date(r[6]), subject: r[7].text,
                 from: r[9].optText.map { EmailAddress(address: $0, name: r[8].optText) }, people: from(r[10], People()), messageId: r[11].optText, references: r[12].text.split(separator: " ").map(String.init),
                 parts: from(r[13], []), hasBody: r[14].int != 0, preview: r[15].text, text: r.count > 16 ? r[16].optText : nil, html: r.count > 17 ? r[17].optText : nil)
     }
-    func message(_ id: Int64) throws -> Message? { try db.rows(Self.messageColumns + ", m.text, m.html FROM message m WHERE m.id = ?", [.int(id)]).first.map(Self.message) }
+    func message(_ id: Int64) throws -> Message? { try db.rows(Self.messageColumns + ", m.text, m.html FROM message m WHERE m.id = ?", [.int(id)]).first.map(Self.readMessage) }
     func list(_ f: Filter, limit: Int, offset: Int = 0) throws -> [Message] {
         let (w, a) = f.sql()
-        return try db.rows(Self.messageColumns + " FROM message m WHERE \(w) ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?", a + [.init(limit), .init(offset)]).map(Self.message)
+        return try db.rows(Self.messageColumns + " FROM message m WHERE \(w) ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?", a + [.whole(limit), .whole(offset)]).map(Self.readMessage)
     }
     func count(_ f: Filter) throws -> (total: Int, unread: Int) {
         let (w, a) = f.sql()
@@ -329,7 +331,7 @@ final class MailStore: @unchecked Sendable {
         return (Int(r[0].int), Int(r[1].int))
     }
     func setFlags(_ id: Int64, _ flags: MailFlags) throws { try db.run("UPDATE message SET flags = ? WHERE id = ?", [.int(flags.rawValue), .int(id)]) }
-    func setMoved(_ id: Int64, _ to: Int64?) throws { try db.run("UPDATE message SET moved_to = ? WHERE id = ?", [.init(to), .int(id)]) }
+    func setMoved(_ id: Int64, _ to: Int64?) throws { try db.run("UPDATE message SET moved_to = ? WHERE id = ?", [.ref(to), .int(id)]) }
     /// The server has moved it and said where to. If it is on its way somewhere else already, that still shows.
     func arrived(_ id: Int64, mailbox: Int64, uid: Int64) throws {
         try db.run("DELETE FROM message WHERE mailbox = ? AND uid = ? AND id != ?", [.int(mailbox), .int(uid), .int(id)])
@@ -341,14 +343,14 @@ final class MailStore: @unchecked Sendable {
 
     func queue(_ token: Int64, _ m: Message, _ kind: String, add: MailFlags = [], remove: MailFlags = [], dest: Int64? = nil, destRole: String? = nil, due: Date) throws {
         try db.run("INSERT INTO op(token, account, message, kind, add_flags, remove_flags, dest, dest_role, origin, due) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                   [.int(token), .text(m.account), .int(m.id), .text(kind), .int(add.rawValue), .int(remove.rawValue), .init(dest), .init(destRole), .int(m.here), Self.time(due)])
+                   [.int(token), .text(m.account), .int(m.id), .text(kind), .int(add.rawValue), .int(remove.rawValue), .ref(dest), .words(destRole), .int(m.here), Self.time(due)])
     }
     func nextToken() throws -> Int64 { try db.rows("SELECT COALESCE(MAX(token), 0) + 1 FROM op")[0][0].int }
     private static let opColumns = "SELECT op.id, op.message, m.uid, m.mailbox, op.kind, op.add_flags, op.remove_flags, op.dest, op.dest_role, op.attempts, op.done, op.origin FROM op JOIN message m ON m.id = op.message"
-    private static func op(_ r: [Database.Value]) -> Op { Op(id: r[0].int, message: r[1].int, uid: r[2].int, mailbox: r[3].int, kind: r[4].text, add: .init(rawValue: r[5].int), remove: .init(rawValue: r[6].int), dest: r[7].optInt, destRole: r[8].optText, attempts: r[9].int) }
-    func dueOps(_ account: String) throws -> [Op] { try db.rows(Self.opColumns + " WHERE op.account = ? AND op.done = 0 AND op.due <= ? ORDER BY op.id", [.text(account), Self.time(Date())]).map(Self.op) }
+    private static func readOp(_ r: [Database.Value]) -> Op { Op(id: r[0].int, message: r[1].int, uid: r[2].int, mailbox: r[3].int, kind: r[4].text, add: .init(rawValue: r[5].int), remove: .init(rawValue: r[6].int), dest: r[7].optInt, destRole: r[8].optText, attempts: r[9].int) }
+    func dueOps(_ account: String) throws -> [Op] { try db.rows(Self.opColumns + " WHERE op.account = ? AND op.done = 0 AND op.due <= ? ORDER BY op.id", [.text(account), Self.time(Date())]).map(Self.readOp) }
     /// Each change of an action, whether the server has it already, and where the message was.
-    func ops(of token: Int64) throws -> [(op: Op, done: Bool, origin: Int64)] { try db.rows(Self.opColumns + " WHERE op.token = ? ORDER BY op.id", [.int(token)]).map { (Self.op($0), $0[10].int != 0, $0[11].int) } }
+    func ops(of token: Int64) throws -> [(op: Op, done: Bool, origin: Int64)] { try db.rows(Self.opColumns + " WHERE op.token = ? ORDER BY op.id", [.int(token)]).map { (Self.readOp($0), $0[10].int != 0, $0[11].int) } }
     func finish(op: Int64) throws { try db.run("UPDATE op SET done = 1 WHERE id = ?", [.int(op)]) }
     func drop(op: Int64) throws { try db.run("DELETE FROM op WHERE id = ?", [.int(op)]) }
     func delay(op: Int64, until: Date) throws { try db.run("UPDATE op SET attempts = attempts + 1, due = ? WHERE id = ?", [Self.time(until), .int(op)]) }
@@ -365,26 +367,26 @@ final class MailStore: @unchecked Sendable {
     // MARK: drafts and what is waiting to go
 
     private static let letterColumns = "SELECT id, account, state, kind, to_, cc, bcc, subject, text, in_reply_to, refs, source, due, attempts, error, updated FROM outgoing"
-    private static func letter(_ r: [Database.Value]) -> Letter {
+    private static func readLetter(_ r: [Database.Value]) -> Letter {
         Letter(id: r[0].int, account: r[1].text, state: .init(rawValue: r[2].text) ?? .draft, kind: .init(rawValue: r[3].text) ?? .new, to: r[4].text, cc: r[5].text, bcc: r[6].text, subject: r[7].text, text: r[8].text,
                inReplyTo: r[9].optText, references: r[10].text.split(separator: " ").map(String.init), source: r[11].optInt, due: date(r[12]), attempts: r[13].int, error: r[14].optText, updated: date(r[15]))
     }
     @discardableResult
     func save(_ l: Letter) throws -> Int64 {
-        let v: [Database.Value] = [.text(l.account), .text(l.state.rawValue), .text(l.kind.rawValue), .text(l.to), .text(l.cc), .text(l.bcc), .text(l.subject), .text(l.text), .init(l.inReplyTo), .text(l.references.joined(separator: " ")),
-                                   .init(l.source), Self.time(l.due), .int(l.attempts), .init(l.error), Self.time(l.updated)]
+        let v: [Database.Value] = [.text(l.account), .text(l.state.rawValue), .text(l.kind.rawValue), .text(l.to), .text(l.cc), .text(l.bcc), .text(l.subject), .text(l.text), .words(l.inReplyTo), .text(l.references.joined(separator: " ")),
+                                   .ref(l.source), Self.time(l.due), .int(l.attempts), .words(l.error), Self.time(l.updated)]
         if l.id == 0 { return try db.insert("INSERT INTO outgoing(account, state, kind, to_, cc, bcc, subject, text, in_reply_to, refs, source, due, attempts, error, updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", v) }
         try db.run("UPDATE outgoing SET account=?, state=?, kind=?, to_=?, cc=?, bcc=?, subject=?, text=?, in_reply_to=?, refs=?, source=?, due=?, attempts=?, error=?, updated=? WHERE id=?", v + [.int(l.id)])
         return l.id
     }
-    func letter(_ id: Int64) throws -> Letter? { try db.rows(Self.letterColumns + " WHERE id = ?", [.int(id)]).first.map(Self.letter) }
-    func letters() throws -> [Letter] { try db.rows(Self.letterColumns + " ORDER BY updated DESC").map(Self.letter) }
-    func dueLetters(_ account: String) throws -> [Letter] { try db.rows(Self.letterColumns + " WHERE account = ? AND state = 'queued' AND due <= ? ORDER BY due", [.text(account), Self.time(Date())]).map(Self.letter) }
+    func letter(_ id: Int64) throws -> Letter? { try db.rows(Self.letterColumns + " WHERE id = ?", [.int(id)]).first.map(Self.readLetter) }
+    func letters() throws -> [Letter] { try db.rows(Self.letterColumns + " ORDER BY updated DESC").map(Self.readLetter) }
+    func dueLetters(_ account: String) throws -> [Letter] { try db.rows(Self.letterColumns + " WHERE account = ? AND state = 'queued' AND due <= ? ORDER BY due", [.text(account), Self.time(Date())]).map(Self.readLetter) }
     /// Claims a queued message for sending; false if it was taken back in the meantime.
     func claim(_ id: Int64) throws -> Bool { try db.run("UPDATE outgoing SET state = 'sending' WHERE id = ? AND state = 'queued'", [.int(id)]) == 1 }
     func deleteLetter(_ id: Int64) throws { try db.run("DELETE FROM outgoing WHERE id = ?", [.int(id)]) }
     @discardableResult
-    func attach(_ f: OutgoingFile, to letter: Int64) throws -> Int64 { try db.insert("INSERT INTO attachment(outgoing, name, mime, bytes) VALUES(?,?,?,?)", [.int(letter), .text(f.name), .text(f.mime), .init(f.bytes)]) }
+    func attach(_ f: OutgoingFile, to letter: Int64) throws -> Int64 { try db.insert("INSERT INTO attachment(outgoing, name, mime, bytes) VALUES(?,?,?,?)", [.int(letter), .text(f.name), .text(f.mime), .blob(f.bytes)]) }
     func detach(_ id: Int64) throws { try db.run("DELETE FROM attachment WHERE id = ?", [.int(id)]) }
     func attached(_ letter: Int64) throws -> [AttachedFile] { try db.rows("SELECT id, name, mime, LENGTH(bytes) FROM attachment WHERE outgoing = ? ORDER BY id", [.int(letter)]).map { AttachedFile(id: $0[0].int, name: $0[1].text, mime: $0[2].text, size: $0[3].int) } }
     func attachedBytes(_ id: Int64) throws -> Data { try db.rows("SELECT bytes FROM attachment WHERE id = ?", [.int(id)]).first?[0].data ?? Data() }

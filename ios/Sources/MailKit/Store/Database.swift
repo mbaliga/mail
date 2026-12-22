@@ -16,11 +16,11 @@ final class Database: @unchecked Sendable {
         var text: String { optText ?? "" }
         var data: Data { if case .blob(let d) = self { return d } else { return Data() } }
 
-        init(_ v: Int64?) { self = v.map { .int($0) } ?? .null }
-        init(_ v: Int?) { self = v.map { .int(Int64($0)) } ?? .null }
-        init(_ v: Bool) { self = .int(v ? 1 : 0) }
-        init(_ v: String?) { self = v.map { .text($0) } ?? .null }
-        init(_ v: Data) { self = .blob(v) }
+        // Each by its own name: a long row of values is then quick for the compiler to read.
+        static func ref(_ v: Int64?) -> Value { v.map { .int($0) } ?? .null }
+        static func whole(_ v: Int?) -> Value { v.map { .int(Int64($0)) } ?? .null }
+        static func flag(_ v: Bool) -> Value { .int(v ? 1 : 0) }
+        static func words(_ v: String?) -> Value { v.map { .text($0) } ?? .null }
     }
 
     private var db: OpaquePointer?

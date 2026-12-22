@@ -1,11 +1,13 @@
+import UIKit
 import XCTest
 
 /// The app on a screen, from the first run to a message sent, against the test mail server on the same machine
 /// (scripts/dovecot-test-server.sh, seeded by scripts/seed-test-mail.py), over TLS.
+@MainActor
 final class MailOnScreenTests: XCTestCase {
     private var app: XCUIApplication!
 
-    override func setUp() { continueAfterFailure = false }
+    override func setUp() async throws { continueAfterFailure = false }
 
     /// Pictures go where the workflow asks for them (TEST_RUNNER_SHOTS), to be looked at by a person.
     private func picture(_ name: String) {
@@ -26,7 +28,8 @@ final class MailOnScreenTests: XCTestCase {
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) { wait(element(id), file: file, line: line).tap() }
     private func type(_ id: String, _ text: String, secret: Bool = false) {
         let f = wait(secret ? app.secureTextFields[id].firstMatch : app.textFields[id].firstMatch)
-        f.tap()
+        // At the far end, so that the cursor is after what is there.
+        f.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
         if !secret, let had = f.value as? String, !had.isEmpty, had != f.placeholderValue { f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: had.count)) }
         f.typeText(text)
     }

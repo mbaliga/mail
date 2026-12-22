@@ -35,6 +35,10 @@ final class PlainConnector: Connector {
     }
 }
 
+// `PlainStream` has methods of the same names.
+private let systemClose: (Int32) -> Int32 = close
+private let systemSend: (Int32, UnsafeRawPointer?, Int, Int32) -> Int = send
+
 final class PlainStream: MailStream, @unchecked Sendable {
     private let fd: Int32
     private let queue = DispatchQueue(label: "plain")
@@ -51,7 +55,7 @@ final class PlainStream: MailStream, @unchecked Sendable {
         let rc = withUnsafePointer(to: &a) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
         guard rc == 0 else { throw MailError.unreachable(host: "127.0.0.1", port: Int(port), why: "refused") }
     }
-    deinit { _ = Foundation.close(fd) }
+    deinit { _ = systemClose(fd) }
     private func off<T>(_ f: @escaping () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { c in queue.async { c.resume(with: Result(catching: f)) } }
     }
@@ -67,7 +71,7 @@ final class PlainStream: MailStream, @unchecked Sendable {
         try await off { [fd] in
             var at = 0
             while at < bytes.count {
-                let n = bytes[at...].withUnsafeBytes { Foundation.send(fd, $0.baseAddress!, $0.count, 0) }
+                let n = bytes[at...].withUnsafeBytes { systemSend(fd, $0.baseAddress!, $0.count, 0) }
                 guard n > 0 else { throw MailError.closed }
                 at += n
             }

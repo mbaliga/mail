@@ -1,55 +1,50 @@
-# ubuntu-touch/ - You've got Mail for Ubuntu Touch (early port)
+# You've got Mail for Ubuntu Touch
 
-A **native** Ubuntu Touch app (Qt/QML shell over a Rust core), not Waydroid and not the Android app in a wrapper.
-It is an **early port**: sign in to an IMAP account with an app password and read the newest 50 envelopes of INBOX
-(read-only). Most of the Android app is not here; the list is in `docs/PORTING_PLAN.md`, "Ubuntu Touch".
+A native app: Qt/QML pages over a Rust core, packaged as a confined click. No Waydroid, no JVM.
 
-```
-core/                 Rust crate `mailcore` (std + rustls/ring + encoding_rs + fancy-regex + serde_json)
-  src/mime.rs         charsets, base64/QP, RFC 2047        <- mail-core/mime/Codecs.kt
-  src/imap.rs         IMAP grammar, modified UTF-7, UID sets <- mail-core/imap/ImapProtocol.kt
-  src/envelope.rs     ENVELOPE, message ids, RFC 5322 dates  <- mail-core/imap/FetchModel.kt
-  src/otp.rs          one-time-code / magic-link finder      <- mail-core/intel/Otp.kt
-  src/providers.rs    provider table (11 of the Kotlin entries)
-  src/client.rs       LOGIN / EXAMINE / FETCH over implicit TLS (rustls), generic over Read+Write
-  src/ffi.rs          C ABI, JSON strings (mailcore_free to release)
-  tests/              vectors lifted from the Kotlin tests (same ones the Swift core uses)
-cpp/                  Qt facade: MailBackend (QObject) + main.cpp (`--selftest` mode)
-qml/                  Main.qml (window), AppUi.qml (state), SetupPage.qml, InboxPage.qml; plain QtQuick + Controls 2
-tests/tst_ui.qml      QtTest against a test double of MailBackend
-scripts/run-tests.sh  everything that can run on a Linux box
-manifest.json.in, youvegotmail.apparmor (policy group: networking only), youvegotmail.desktop, clickable.yaml
-DEVICE_CHECKLIST_UT.md  what only a person with an Ubuntu Touch phone can confirm
-```
+Add an account with an app password (or a password), an inbox that syncs and is kept, read, compose, reply, forward
+(with its files), send, archive, trash, star, mark read, undo, search here and on the server, folders, drafts.
 
-## Rules this port keeps
-* No telemetry, no analytics, no phoning home. The only network connection is to the user's own IMAP server.
-* TLS is never downgraded: `connect_tls` accepts implicit TLS only (STARTTLS and plaintext return `InsecureTransportRefused`,
-  also through the C ABI). Credentials containing line breaks are refused before anything is sent.
-* The password is **not persisted**: it is typed per session, handed to the core, cleared from the text field, and the
-  Qt worker overwrites its byte copy (best effort: the QString copies are not wiped). (Ubuntu Touch has no hardware-backed keystore comparable to Android Keystore;
-  an encrypted on-disk credential store is a deliberate follow-up, not a quiet default.)
-* AppArmor policy asks for `networking` and nothing else. No cloud model, no account relay.
+## Not here
+- Signing in on Google's or Microsoft's own page, JMAP and POP3. Gmail works with an app password; providers that
+  cannot work say so before a password is typed.
+- New mail while the app is closed: it checks when it is opened and every three minutes while it is in front. There
+  are no notifications.
+- Adding files to a message you write. Forwarding keeps the files that came.
+- Conversations: messages are listed one by one.
+- The Android app's rules, snooze, assistant and server filters.
 
-## Run the checks (Linux, no device)
-```
-sudo apt-get install cmake g++ qtbase5-dev qtdeclarative5-dev qtdeclarative5-dev-tools \
-  qml-module-qttest qml-module-qtquick2 qml-module-qtquick-controls2 qml-module-qtquick-layouts \
-  qml-module-qtquick-window2 libgl1 libegl1          # plus a Rust toolchain (rustup)
-ubuntu-touch/scripts/run-tests.sh
-```
-Builds the Rust core, runs its tests, lints QML, runs the QML tests offscreen, builds the native shell and runs
-`youvegotmail --selftest` (real core + real QML, no network).
+## The password
+Ubuntu Touch has no keychain a confined app can use. The password is in a file of its own, readable by its owner only
+(0600), in the app's private folder (0700), which AppArmor keeps other confined apps out of. It is **not encrypted**:
+whoever can unlock the phone, or reach it in developer mode, could read it. The sign-in page and the privacy policy
+say so.
 
-## Build the click (needs Docker; normally CI: `.github/workflows/ubuntu-touch.yml`)
-```
-python3 -m venv .venv && .venv/bin/pip install clickable-ut==8.10.0
-cd ubuntu-touch && ../.venv/bin/clickable build --arch arm64 && ../.venv/bin/clickable review --arch arm64
-```
-`clickable install` / `clickable desktop` are for the owner's machine. The first image build installs Rust
-(`image_setup` in `clickable.yaml`); under QEMU (arm64 on an x86 host) expect it to be slow.
+## Where things are
+| | |
+|---|---|
+| `core/` | the crate `mailcore`: protocols, sanitiser, SQLite store (`db.rs`, the system's library) and `engine.rs`, the app without its screens |
+| `core/src/ffi.rs` | the C interface: a method and its arguments as JSON, an answer as JSON |
+| `cpp/` | `MailBackend`, which runs slow calls off the screen's thread; icons in any colour; `main.cpp` |
+| `qml/` | the pages, `Theme.qml` with the Android app's colours and type |
+| `tests/` | `tst_ui.qml` with a stand-in backend; `driver.cpp`, which works the real app on a screen (never in a click) |
+| `youvegotmail.apparmor.in` | what the app may do: the network, a web view, and handing a file to another app |
 
-## Owner placeholders
-* Click name `youvegotmail.asoc` and `maintainer: OWNER-FILL <...>` in `manifest.json.in`: **confirm both**. The click
-  name is permanent once published to OpenStore. (The Apple bundle id is `com.asoc.youvegotmail`; UT click names have
-  a different shape, `<appname>.<maintainer-id>`, so `asoc` is a guess at the maintainer id.)
+`engine.rs` and `ios/Sources/MailKit/Sync/MailEngine.swift` are the same design in two languages.
+`scripts/html-cases.json` holds both sanitisers to the same answers. `providers_table.rs`, the icons and the fonts are
+written from the Android app by `scripts/port-providers.py` and `scripts/port-icons.py`; CI fails when they differ.
+
+## Checks and the click
+```
+ubuntu-touch/scripts/run-tests.sh                                   # packages: see .github/workflows/ubuntu-touch.yml
+cd ubuntu-touch && clickable build --arch arm64 && clickable review --arch arm64   # clickable-ut 8.10.0 and Docker
+```
+`MAIL_DOVECOT=<dir>` after `scripts/dovecot-test-server.sh start <dir>` runs the core against a real server too.
+`.github/workflows/ubuntu-touch.yml` does all of it, and works the app on a virtual screen. The 20.04 click for arm64
+is the one to publish: 24.04-1.x runs it too.
+
+## To put it in the OpenStore
+1. An OpenStore account. The name `youvegotmail.asoc` is permanent once published.
+2. The checks in `DEVICE_CHECKS.md`.
+3. Upload the click. The OpenStore signs it. The web view and Content Hub are ordinary policy groups and need no
+   manual review.

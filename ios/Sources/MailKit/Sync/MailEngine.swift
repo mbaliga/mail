@@ -99,7 +99,7 @@ public final class MailEngine: @unchecked Sendable {
     }
 
     private func alone<T>(_ account: String, _ f: () async throws -> T) async throws -> T {
-        let line = line(account)
+        let line = self.line(account)
         await line.take()
         do {
             let v = try await f()
@@ -139,7 +139,7 @@ public final class MailEngine: @unchecked Sendable {
     public func signIn(_ n: NewAccount) async throws -> Account {
         let imap = try await ImapClient.connect(connector, n.imap)
         try await imap.login(user: n.username, password: n.password)
-        let folders = try await folders(imap)
+        let folders = try await self.folders(imap)
         await imap.logout()
         if let e = n.smtp {
             do {
@@ -390,7 +390,7 @@ public final class MailEngine: @unchecked Sendable {
                 return try store.known(b.id).count
             }
             try await selectChecked(c, mailbox)
-            let before = b.floor > 1 ? try await c.search(uids: "1:\(b.floor - 1)").sorted(by: >) : []
+            let before = try await b.floor > 1 ? c.search(uids: "1:\(b.floor - 1)").sorted(by: >) : []
             let some = Array(before.prefix(Int(Self.window)))
             var n = 0
             if let floor = some.last {
@@ -574,7 +574,7 @@ public final class MailEngine: @unchecked Sendable {
         var dest = try first.dest.flatMap { try store.mailbox($0) }
         if first.kind == "move", dest == nil {
             let role = first.destRole ?? "archive"
-            func find() throws -> Mailbox? { role == "archive" ? try store.archive(a.id) : try store.mailbox(a.id, role: role) }
+            func find() throws -> Mailbox? { try (role == "archive" ? store.archive(a.id) : store.mailbox(a.id, role: role)) }
             dest = try find()
             if dest == nil {
                 try await c.create(role == "trash" ? "Trash" : "Archive")
@@ -626,7 +626,8 @@ public final class MailEngine: @unchecked Sendable {
         }
         let m = try message(source)
         let s = Quoting.Source(from: m.from, replyTo: m.people.replyTo, to: m.people.to, cc: m.people.cc, subject: m.subject, date: m.date, text: m.text ?? m.preview, messageId: m.messageId, references: m.references)
-        let d = kind == .forward ? Quoting.forward(s) : Quoting.reply(s, me: try self.account(m.account).email, all: kind == .replyAll)
+        let me = try self.account(m.account).email
+        let d = kind == .forward ? Quoting.forward(s) : Quoting.reply(s, me: me, all: kind == .replyAll)
         var l = Letter(account: m.account, kind: kind)
         l.to = Addresses.render(d.to)
         l.cc = Addresses.render(d.cc)
@@ -684,7 +685,8 @@ public final class MailEngine: @unchecked Sendable {
 
     private func sendDue(_ a: Account) async throws {
         var wrong: Error?
-        for var l in try store.dueLetters(a.id) where try store.claim(l.id) {
+        for var l in try store.dueLetters(a.id) {
+            guard try store.claim(l.id) else { continue }
             do {
                 try await sendOne(a, l)
                 try store.deleteLetter(l.id)
