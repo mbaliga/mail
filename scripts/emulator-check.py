@@ -41,6 +41,7 @@ def shot(name):
     global shots
     shots += 1
     (OUT / f"{shots:02d}-{name}.png").write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+    print(f"   [{name}]", " | ".join(label(n).strip().replace("\n", " ") for n in nodes() if label(n).strip())[:900], flush=True)
 
 
 def nodes():
@@ -63,7 +64,6 @@ def label(n):
 
 def fail(why):
     shot("FAILED")
-    print("On screen:", [label(n).strip() for n in nodes() if label(n).strip()], file=sys.stderr)
     (OUT / "logcat.txt").write_text(sh("logcat -d", check=False))
     raise SystemExit(f"FAILED: {why}")
 
@@ -89,14 +89,14 @@ def tap(n):
     time.sleep(0.6)
 
 
-def find(match, what):
-    """The node, scrolled into the middle of the page if it is not there yet."""
+def find(match, what, tries=10, step=0.25):
+    """The node, scrolled into the page if it is not there yet (clear of the pinned footer)."""
     w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
-    for _ in range(10):
+    for _ in range(tries):
         hit = [n for n in nodes() if match(n) and centre(n)[2] > 20 and centre(n)[1] < h * 0.80]
         if hit:
             return hit
-        sh(f"input swipe {w // 2} {int(h * 0.70)} {w // 2} {int(h * 0.45)} 400")
+        sh(f"input swipe {w // 2} {int(h * 0.70)} {w // 2} {int(h * (0.70 - step))} 400")
         time.sleep(0.8)
     fail(f"not found: {what}")
 
@@ -112,6 +112,17 @@ def field(desc, text, index=0, clear=False):
 
 def button(text, index=0):
     tap(find(lambda n: n.get("text", "").strip() == text, f"button {text}")[index])
+
+
+def press(text):
+    """A footer button: pinned at the bottom, so the last thing on the page with exactly this text."""
+    end = time.time() + 20
+    while time.time() < end:
+        hit = [n for n in nodes() if n.get("text", "").strip() == text]
+        if hit:
+            return tap(hit[-1])
+        time.sleep(1)
+    fail(f"no button {text!r}")
 
 
 def tap_label(text, seconds=60):
@@ -136,7 +147,7 @@ sh(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
 sh("logcat -c", check=False)
 deliver()
 
-print("1. first run")
+print("1. first run", flush=True)
 sh(f"am start -W -n {APP}/dev.aarso.mail.app.MainActivity")
 wait("set up yet")
 time.sleep(2)
@@ -147,14 +158,14 @@ sh(f"am start -W -a android.intent.action.SENDTO -d mailto:x@example.test -p {AP
 wait("Works with")
 shot("add-account")
 field("you@", "ada@outlook.com")
-button("Continue")
+press("Continue")
 wait("registered with Microsoft yet")
 shot("outlook")
-button("Go back")
+press("Go back")
 
 print("3. a refused password is explained")
 wait("Works with")
-button("Enter servers myself")
+press("Enter servers myself")
 wait("Incoming")
 field("you@example.com", "ada@example.test", clear=True)
 field("Password", "wrong")
@@ -167,8 +178,7 @@ for _ in range(3):  # to the end of the page, where the last Port and None are t
 field("smtp.example.com", "10.0.2.2")
 field("Port", "10025", index=-1, clear=True)
 button("None", index=-1)
-button_text = "Sign in"
-tap([n for n in nodes() if n.get("text", "").strip() == button_text][-1])
+press("Sign in")
 wait("didn't accept that sign-in", 90)
 shot("refused")
 
@@ -176,7 +186,7 @@ print("4. the right one signs in and mail arrives")
 for _ in range(6):
     sh("input swipe 500 700 500 1700 300")
 field("Password", PASSWORD, clear=True)
-tap([n for n in nodes() if n.get("text", "").strip() == button_text][-1])
+press("Sign in")
 wait("new mail", 120)
 line = wait("Priya", 120)
 time.sleep(3)
@@ -191,7 +201,7 @@ print("6. a message goes out")
 sh(f"am start -W -a android.intent.action.SENDTO -d 'mailto:ada@example.test?subject=From%20the%20phone&body={SENT_BODY.replace(' ', '%20')}' -p {APP}")
 wait("From the phone")
 shot("compose")
-tap([n for n in nodes() if n.get("text", "").strip() == "Send"][-1])
+press("Send")
 end = time.time() + 150
 box = SERVER / "mail/ada/Maildir"
 while not any(SENT_BODY in p.read_text(errors="replace") for d in ("new", "cur") for p in (box / d).glob("*") if p.is_file()):
@@ -206,7 +216,7 @@ wait("new mail", 90)
 tap_label("Settings")
 wait("ada@example.test")
 shot("settings")
-tap(find(lambda n: n.get("text", "") == "Privacy policy", "Privacy policy")[0])
+tap(find(lambda n: n.get("text", "") == "Privacy policy", "Privacy policy", tries=60, step=0.5)[0])
 wait("The short version")
 shot("privacy")
 

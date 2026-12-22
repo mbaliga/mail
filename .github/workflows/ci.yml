@@ -158,6 +158,8 @@ jobs:
           # avdmanager and the emulator disagree about where devices live unless told.
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n ygm -k "system-images;android-36;google_apis;x86_64" -d pixel_6
+          # A hardware keyboard, so the on-screen one does not cover the fields being filled.
+          echo "hw.keyboard=yes" >> "$ANDROID_AVD_HOME/ygm.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd ygm -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > /tmp/emulator.log 2>&1 &
           timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -50 /tmp/emulator.log; exit 1; }
           sleep 20

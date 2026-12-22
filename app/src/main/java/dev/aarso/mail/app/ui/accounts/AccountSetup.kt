@@ -305,7 +305,10 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
         },
     ) {
         val gutter = formGutter()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        val scroll = rememberScrollState()
+        // What went wrong is written under the form; with the server settings open that is below the fold.
+        LaunchedEffect(error) { if (error != null) { kotlinx.coroutines.delay(50); scroll.animateScrollTo(scroll.maxValue) } }
+        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Spacer(Modifier.height(28.dp))
             if (step1) {
                 Column(Modifier.padding(horizontal = gutter)) {
