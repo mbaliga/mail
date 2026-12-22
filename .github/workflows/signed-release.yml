@@ -1,0 +1,120 @@
+name: Signed release (Play upload)
+
+# Builds the release AAB for You've got Mail (Play bundle with the on-device module split out) and signs them with the Play upload key
+# kept in this repo's Actions secrets. Nothing about the key is committed to the repo.
+#
+# Secrets it reads (Settings > Secrets and variables > Actions):
+#   ANDROID_KEYSTORE_BASE64      the upload keystore file (.jks / .keystore), base64-encoded
+#   ANDROID_KEYSTORE_PASSWORD    the keystore password
+#   ANDROID_KEY_ALIAS            the key alias inside the keystore
+#   ANDROID_KEY_PASSWORD         the key's own password (often the same as the keystore password)
+#
+# Without those secrets the release build still runs and its unsigned output is uploaded, clearly
+# labelled UNSIGNED, so this workflow doubles as a check that the release build compiles.
+# Signing happens after Gradle, with jarsigner (AAB) and apksigner (APK), so the Gradle files are
+# untouched. Any old signature on the build output is removed first, and the job fails if a file
+# would leave here signed with an Android debug key, which Play rejects.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/signed-release.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signed-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  signed-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - name: Install platform + build-tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Build release outputs
+        run: |
+          ./gradlew --no-daemon --stacktrace -PsplitOnDevice=true :app:bundleRelease
+
+      - name: Sign with the Play upload key
+        id: sign
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          mapfile -t aabs < <(find app/build/outputs -path '*/outputs/bundle/*' -name '*.aab' | sort)
+          mapfile -t apks < <(find app/build/outputs -path '*/outputs/apk/*' -name '*release*.apk' -not -path '*androidTest*' | sort)
+          [ "${#aabs[@]}" -gt 0 ] || { echo "::error::The release build produced no .aab"; exit 1; }
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "::warning title=Not signed::Secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD are not all set, so the outputs below are UNSIGNED and cannot go to Play."
+            for f in "${aabs[@]}" "${apks[@]}"; do
+              [ -n "$f" ] || continue
+              b="$(basename "$f")"; cp "$f" "dist/mail-UNSIGNED-${b}"
+            done
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          umask 077
+          ks="$RUNNER_TEMP/upload.keystore"
+          trap 'rm -f "$ks"' EXIT
+          # Each check below names the secret to fix; none of them prints a secret's value.
+          printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 -d > "$ks" 2>/dev/null || { echo "::error::ANDROID_KEYSTORE_BASE64 is not valid base64. Encode the keystore file again and save the whole line."; exit 1; }
+          keytool -list -keystore "$ks" -storepass:env KS_PASS > /dev/null 2>&1 || { echo "::error::ANDROID_KEYSTORE_PASSWORD does not open the keystore in ANDROID_KEYSTORE_BASE64. Check the password, and that ANDROID_KEYSTORE_BASE64 holds the right file."; exit 1; }
+          keytool -list -keystore "$ks" -storepass:env KS_PASS -alias "$KEY_ALIAS" > /dev/null 2>&1 || { echo "::error::The keystore has no key with the alias in ANDROID_KEY_ALIAS. Run keytool -list on the keystore to see its alias."; exit 1; }
+          bt="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)"
+          for f in "${aabs[@]}"; do
+            out="dist/mail-$(basename "${f%.aab}")-signed.aab"
+            cp "$f" "$out"
+            # Drop any signature Gradle applied (for example a debug key) before signing.
+            zip -q -d "$out" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.EC' 'META-INF/*.DSA' 'META-INF/MANIFEST.MF' >/dev/null 2>&1 || true
+            if ! js="$(jarsigner -keystore "$ks" -storepass:env KS_PASS -keypass:env KEY_PASS "$out" "$KEY_ALIAS" 2>&1)"; then
+              echo "$js" | tail -n 5
+              echo "::error::jarsigner could not sign $out. The usual cause is a wrong ANDROID_KEY_PASSWORD."; exit 1
+            fi
+            grep -q 'jar verified' <<< "$(jarsigner -verify "$out")" || { echo "::error::$out did not verify"; exit 1; }
+            if grep -q 'CN=Android Debug' <<< "$(keytool -printcert -jarfile "$out")"; then echo "::error::$out is signed with a debug key"; exit 1; fi
+          done
+          for f in "${apks[@]}"; do
+            [ -n "$f" ] || continue
+            b="$(basename "${f%.apk}")"; b="${b%-unsigned}"
+            out="dist/mail-${b}-signed.apk"
+            "$bt/zipalign" -p -f 4 "$f" "$RUNNER_TEMP/aligned.apk"
+            "$bt/apksigner" sign --ks "$ks" --ks-pass env:KS_PASS --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASS --out "$out" "$RUNNER_TEMP/aligned.apk"
+            certs="$("$bt/apksigner" verify --print-certs "$out")"
+            if grep -q 'CN=Android Debug' <<< "$certs"; then echo "::error::$out is signed with a debug key"; exit 1; fi
+          done
+          rm -f dist/*.idsig
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          { echo "### Signed for Play"; for f in dist/*; do echo "- $(basename "$f")"; done; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: mail-release-${{ steps.sign.outputs.signed == 'true' && 'signed' || 'UNSIGNED' }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
