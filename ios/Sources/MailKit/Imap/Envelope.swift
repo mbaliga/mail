@@ -13,6 +13,19 @@ public struct Envelope: Equatable, Sendable {
     public var inReplyTo: String?
     public var messageId: String?
 
+    public init(date: Date? = nil, subject: String = "", from: [EmailAddress] = [], sender: [EmailAddress] = [], replyTo: [EmailAddress] = [], to: [EmailAddress] = [], cc: [EmailAddress] = [], bcc: [EmailAddress] = [], inReplyTo: String? = nil, messageId: String? = nil) {
+        self.date = date
+        self.subject = subject
+        self.from = from
+        self.sender = sender
+        self.replyTo = replyTo
+        self.to = to
+        self.cc = cc
+        self.bcc = bcc
+        self.inReplyTo = inReplyTo
+        self.messageId = messageId
+    }
+
     public static func parse(_ v: ImapValue) -> Envelope? {
         let f = v.items
         guard f.count >= 10 else { return nil }
@@ -58,22 +71,51 @@ public enum MessageIds {
 }
 
 public enum MailDates {
-    private static let formats = [
-        "EEE, d MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm Z", "d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm Z",
-        "EEE, d MMM yy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss zzz",
-    ]
+    private static let months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    private static let zones = ["EST": -5, "EDT": -4, "CST": -6, "CDT": -5, "MST": -7, "MDT": -6, "PST": -8, "PDT": -7]
 
-    /// RFC 5322 dates, tolerant of a trailing `(UTC)` comment and a missing weekday.
+    /// RFC 5322 dates. Tolerates a missing or wrong weekday, a trailing `(UTC)` comment, no seconds, two-digit years
+    /// and the common zone names.
     public static func parse(_ raw: String) -> Date? {
-        var s = raw.trimmingCharacters(in: .whitespaces)
-        if let paren = s.firstIndex(of: "(") { s = String(s[..<paren]).trimmingCharacters(in: .whitespaces) }
-        s = s.replacingOccurrences(of: "  ", with: " ")
+        var s = Substring(raw)
+        if let p = s.firstIndex(of: "(") { s = s[..<p] }
+        if let c = s.firstIndex(of: ",") { s = s[s.index(after: c)...] }
+        let parts = s.split(whereSeparator: { $0.isWhitespace })
+        guard parts.count >= 4, let day = Int(parts[0]), let month = months.firstIndex(where: { parts[1].lowercased().hasPrefix($0) }), var year = Int(parts[2]) else { return nil }
+        if parts[2].count <= 2 { year += year < 50 ? 2000 : 1900 }
+        let t = parts[3].split(separator: ":").compactMap { Int($0) }
+        guard t.count >= 2 else { return nil }
+        var offset = 0
+        if parts.count > 4 {
+            let z = String(parts[4])
+            if z.count == 5, let n = Int(z.dropFirst()), z.hasPrefix("+") || z.hasPrefix("-") { offset = (z.hasPrefix("-") ? -1 : 1) * (n / 100 * 3600 + n % 100 * 60) } else { offset = (zones[z.uppercased()] ?? 0) * 3600 }
+        }
+        // Days since 1970 (Howard Hinnant's days_from_civil).
+        let m = month + 1
+        let y = m <= 2 ? year - 1 : year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + day - 1
+        let days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+        return Date(timeIntervalSince1970: Double(days * 86400 + t[0] * 3600 + t[1] * 60 + (t.count > 2 ? t[2] : 0) - offset))
+    }
+
+    /// IMAP's INTERNALDATE, "17-Jul-1996 02:44:25 -0700".
+    public static func parseInternal(_ raw: String) -> Date? {
+        let s = raw.trimmingCharacters(in: .whitespaces)
+        guard let space = s.firstIndex(of: " ") else { return nil }
+        return parse(s[..<space].replacingOccurrences(of: "-", with: " ") + s[space...])
+    }
+
+    private static func format(_ d: Date, _ pattern: String, _ zone: TimeZone) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
-        for fmt in formats {
-            f.dateFormat = fmt
-            if let d = f.date(from: s) { return d }
-        }
-        return nil
+        f.timeZone = zone
+        f.dateFormat = pattern
+        return f.string(from: d)
     }
+    /// The Date header of an outgoing message.
+    public static func header(_ d: Date, in zone: TimeZone) -> String { format(d, "EEE, d MMM yyyy HH:mm:ss Z", zone) }
+    /// "Tue 3 Nov 2026 at 14:05", for the line above a quoted message.
+    public static func quote(_ d: Date, in zone: TimeZone) -> String { format(d, "EEE d MMM yyyy 'at' HH:mm", zone) }
 }

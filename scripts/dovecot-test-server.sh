@@ -29,9 +29,74 @@ openssl x509 -req -in "$dir/tls/server.csr" -CA "$dir/tls/ca.pem" -CAkey "$dir/t
   -extfile "$dir/tls/server.ext" -out "$dir/tls/cert.pem" 2>/dev/null
 rm -f "$dir/tls/ca-key.pem"
 echo 'ada@example.test:{PLAIN}correct horse' > "$dir/users"
-chown -R nobody "$dir/mail"
+owner=nobody group=nogroup
+# macOS has neither a usable "nobody" nor a "nogroup".
+if [ "$(uname)" = Darwin ]; then owner="${SUDO_USER:?run it with sudo}"; group="$(id -gn "$owner")"; fi
+chown -R "$owner" "$dir/mail"
 chmod 755 "$dir" "$dir/tls"; chmod 644 "$dir/users" "$dir/tls/cert.pem" "$dir/tls/ca.pem"
 
+if [[ "$(dovecot --version)" == 2.4* ]]; then
+# Dovecot 2.4, as Homebrew has it, for the Apple checks: the same mailbox over IMAP alone, in its newer language.
+cat > "$dir/dovecot.conf" <<EOF
+dovecot_config_version = 2.4.0
+dovecot_storage_version = 2.4.0
+protocols = imap
+base_dir = $dir/run
+log_path = $dir/dovecot.log
+listen = 127.0.0.1
+default_login_user = $owner
+default_internal_user = $owner
+default_internal_group = $group
+ssl = yes
+ssl_server_cert_file = $dir/tls/cert.pem
+ssl_server_key_file = $dir/tls/key.pem
+auth_mechanisms = plain login
+first_valid_uid = 1
+mail_driver = maildir
+mail_path = $dir/mail/ada/Maildir
+passdb passwd-file {
+  passwd_file_path = $dir/users
+}
+userdb static {
+  fields {
+    uid = $owner
+    gid = $group
+    home = $dir/mail/ada
+  }
+}
+service imap-login {
+  inet_listener imap {
+    port = 10143
+  }
+  inet_listener imaps {
+    port = 10993
+  }
+}
+namespace inbox {
+  inbox = yes
+  mailbox Sent {
+    special_use = \\Sent
+    auto = subscribe
+  }
+  mailbox Drafts {
+    special_use = \\Drafts
+    auto = subscribe
+  }
+  mailbox Trash {
+    special_use = \\Trash
+    auto = subscribe
+  }
+  mailbox Junk {
+    special_use = \\Junk
+    auto = subscribe
+  }
+  mailbox Archive {
+    special_use = \\Archive
+    auto = subscribe
+  }
+}
+EOF
+else
 cat > "$dir/dovecot.conf" <<EOF
 protocols = imap pop3 sieve
 base_dir = $dir/run
@@ -104,6 +169,7 @@ namespace inbox {
   }
 }
 EOF
+fi
 dovecot -c "$dir/dovecot.conf"
 MAIL_DOVECOT_LISTEN="${MAIL_DOVECOT_LISTEN:-127.0.0.1}" nohup python3 "$here/smtp-test-server.py" "$dir" > "$dir/smtp.log" 2>&1 &
 echo $! > "$dir/smtp.pid"

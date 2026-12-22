@@ -46,13 +46,30 @@ final class IntelAndDiscoveryTests: XCTestCase {
         }
     }
 
-    func testIOSSignInGatingIsHonest() {
-        XCTAssertTrue(Providers.icloud.signInSupportedOnIOS)     // app password over IMAP
-        XCTAssertTrue(Providers.yahoo.signInSupportedOnIOS)
-        XCTAssertFalse(Providers.outlook.signInSupportedOnIOS)   // OAuth-only: not ported yet
-        XCTAssertFalse(Providers.hey.signInSupportedOnIOS)       // no IMAP at all
-        XCTAssertFalse(Providers.fastmail.signInSupportedOnIOS)  // JMAP: not ported yet
-        XCTAssertFalse(Providers.proton.signInSupportedOnIOS)    // STARTTLS bridge: implicit TLS only on iOS today
+    func testEveryProviderCanBeAddedOrSaysWhyNot() throws {
+        XCTAssertEqual(Providers.all.count, 28)
+        XCTAssertEqual(Set(Providers.inOrder.map(\.id)).count, 28)
+        XCTAssertEqual(Providers.inOrder.first?.id, "gmail")
+        for p in Providers.all {
+            XCTAssertTrue((p.unavailable == nil) == (p.signInWith != nil), p.id)
+            XCTAssertNotEqual(p.unavailable, "", p.id)
+        }
+        XCTAssertEqual(Providers.byId("gmail")?.signInWith, .appPassword)
+        XCTAssertEqual(Providers.byId("yahoo")?.signInWith, .appPassword)
+        let outlook = try XCTUnwrap(Providers.byId("outlook")?.unavailable)
+        XCTAssertTrue(outlook.contains("isn't registered with Microsoft yet"), outlook)
+        XCTAssertNotNil(Providers.byId("hey")?.unavailable)
+        // Fastmail's steps offer an API token first, which this app cannot use.
+        let fastmail = try XCTUnwrap(Providers.byId("fastmail"))
+        XCTAssertFalse(fastmail.steps.isEmpty)
+        XCTAssertFalse(fastmail.steps.contains { $0.contains("API token") || $0.hasPrefix("Or ") })
+    }
+
+    func testAppPasswordsLoseTheirSpacesAndPasswordsDoNot() {
+        XCTAssertEqual(Providers.cleanSecret(" abcd efgh ijkl mnop ", .appPassword), "abcdefghijklmnop")
+        XCTAssertEqual(Providers.cleanSecret(" correct horse ", .appPassword), "correct horse")
+        XCTAssertEqual(Providers.cleanSecret(" correct horse ", .password), " correct horse ")
+        XCTAssertTrue(Providers.explain(MailError.auth(nil), Providers.byId("gmail"), .appPassword).contains("not your usual one"))
     }
 
     func testNoModelEngineIsTheHonestDefault() async {

@@ -40,29 +40,10 @@ fn safe(h: &str) -> String {
 
 #[test]
 fn nothing_that_can_run_or_load_survives() {
-    for (bad, good) in [
-        ("<p>a</p><script>alert(1)</script><p>b</p>", "<p>a</p><p>b</p>"),
-        ("<SCRIPT src=x>a</SCRIPT >b", "b"),
-        ("<img src=x onerror=alert(1)>", "<img>"),
-        ("<a href=\"javascript:alert(1)\" onclick='x()'>a</a>", "<a>a</a>"),
-        ("<a href=\" java\nscript:alert(1)\">a</a>", "<a>a</a>"),
-        ("<a href=\"&#106;avascript:alert(1)\">a</a>", "<a>a</a>"),
-        ("<a href=\"https://x.org/?a=1&amp;b=2\">a</a>", "<a href=\"https://x.org/?a=1&amp;b=2\">a</a>"),
-        ("<iframe src=\"https://x\"></iframe>t", "t"),
-        ("<svg><a xlink:href='x'></a></svg>t", "t"),
-        ("<meta http-equiv=refresh content='0;url=x'><base href=x><link rel=stylesheet href=x>t", "t"),
-        ("<form action=x><input name=q>t</form>", "t"),
-        ("<b title=\"&quot;><script>\">t</b>", "<b title=\"&quot;&gt;&lt;script&gt;\">t</b>"),
-        ("<div style=\"background:url(https://x/y.png);color:red\">t</div>", "<div style=\"background:none;color:red\">t</div>"),
-        ("<div style=\"background:u\\72l(https://x)\">t</div>", "<div>t</div>"),
-        ("<style>@import 'https://x'; p{color:red;background:url( 'https://x' )}</style>", "<style> p{color:red;background:none}</style>"),
-        ("<style>p{}</style><!-- <script> -->t", "<style>p{}</style>t"),
-        ("1 < 2 and <3", "1 &lt; 2 and &lt;3"),
-        ("<body bgcolor=red>t", "<div bgcolor=\"red\">t</div>"),
-        ("</div></td>t<b>u", "t<b>u</b>"),
-        ("<script>never closed", ""),
-        ("<p", "<p></p>"),
-    ] {
+    // The same cases hold the iOS app's sanitiser to the same answers.
+    let cases: serde_json::Value = serde_json::from_str(include_str!("../../../scripts/html-cases.json")).unwrap();
+    for case in cases.as_array().unwrap() {
+        let (bad, good) = (case[0].as_str().unwrap(), case[1].as_str().unwrap());
         assert_eq!(safe(bad), good, "{bad}");
     }
 }

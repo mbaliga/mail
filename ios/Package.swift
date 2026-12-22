@@ -1,9 +1,6 @@
 // swift-tools-version:5.9
-// MailKit — the portable (Foundation-only) core of the iOS port of "You've got Mail".
-//
-// A Swift re-implementation of the pure-logic slice of :mail-core (see docs/PORTING_PLAN.md for why
-// it is a port and not a Kotlin/Native bridge). Everything outside Net/ builds and tests on Linux;
-// Net/ is Apple-only (Network.framework) and is compiled out elsewhere.
+// MailKit: You've got Mail for iPhone and iPad without its screens. Foundation and the system's SQLite only.
+// Everything builds and is tested on Linux too, except Net/AppleConnector.swift, which is Network.framework.
 import PackageDescription
 
 let package = Package(
@@ -13,7 +10,9 @@ let package = Package(
         .library(name: "MailKit", targets: ["MailKit"]),
     ],
     targets: [
-        .target(name: "MailKit", path: "Sources/MailKit"),
+        // Apple's SDKs have a SQLite3 module; Linux needs this one (libsqlite3-dev).
+        .systemLibrary(name: "CSQLite", path: "Sources/CSQLite", providers: [.apt(["libsqlite3-dev"])]),
+        .target(name: "MailKit", dependencies: [.target(name: "CSQLite", condition: .when(platforms: [.linux]))], path: "Sources/MailKit"),
         .testTarget(name: "MailKitTests", dependencies: ["MailKit"], path: "Tests/MailKitTests"),
     ]
 )

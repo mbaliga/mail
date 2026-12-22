@@ -35,7 +35,7 @@ public struct EmailAddress: Equatable, Hashable, Sendable, CustomStringConvertib
 }
 
 public enum IncomingProtocol: String, Sendable { case imap, jmap, pop3 }
-public enum Security: String, Sendable { case sslTls, startTls, none }
+public enum Security: String, Sendable { case sslTls, startTls }
 public enum AuthKind: String, Sendable { case password, appPassword, oauth2, apiToken }
 
 public struct ServerTemplate: Equatable, Sendable {

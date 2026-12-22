@@ -31,9 +31,9 @@ class IntoMaildir:
         tmp = box / "tmp" / name
         tmp.write_bytes(envelope.original_content.replace(b"\r\n", b"\n"))
         tmp.rename(box / "new" / name)
-        nobody = int(os.popen("id -u nobody").read() or 65534)
+        owner = (root / "mail").stat().st_uid
         for p in [box, *box.rglob("*")]:
-            os.chown(p, nobody, -1)
+            os.chown(p, owner, -1)
         return "250 2.0.0 queued"
 
 
