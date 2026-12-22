@@ -39,6 +39,10 @@ jobs:
       KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      # Optional repository *variables* (not secrets: neither value is one). Without them the build offers
+      # neither Google nor Microsoft sign-in; see README, "Sign-in setup".
+      GOOGLE_SIGN_IN_ENABLED: ${{ vars.GOOGLE_SIGN_IN_ENABLED }}
+      MICROSOFT_CLIENT_ID: ${{ vars.MICROSOFT_CLIENT_ID }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,6 +63,7 @@ jobs:
       - name: Build release outputs
         run: |
           ./gradlew --no-daemon --stacktrace -PsplitOnDevice=true :app:bundleRelease
+          python3 scripts/check-16kb.py app/build/outputs/bundle/release/app-release.aab
 
       - name: Sign with the Play upload key
         id: sign

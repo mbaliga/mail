@@ -282,7 +282,7 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
             PageFooter(
                 primary = busy ?: when {
                     step1 -> "Continue"
-                    blocked -> "Use another address"
+                    blocked -> "Go back"
                     auth == AuthKind.OAUTH2 -> "Sign in with ${chosen?.preset?.name ?: "provider"}"
                     else -> "Sign in"
                 },

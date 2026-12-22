@@ -512,7 +512,7 @@ class ScreensTest {
     @Test fun outlookSaysItCannotBeAddedInsteadOfAskingForAPassword() {
         setUp("ada@outlook.com", "isn't registered with Microsoft yet", "setup-outlook")
         rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).assertCountEquals(0)
-        rule.onNodeWithText("Use another address").performClick()
+        rule.onNodeWithText("Go back").performClick()
         rule.waitUntil(5_000) { rule.onAllNodesWithText("Continue").fetchSemanticsNodes().isNotEmpty() }
     }
 
