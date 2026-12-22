@@ -1,10 +1,11 @@
 # Handoff — You've got Mail
 
-State as of branch `claude/rules-v2`, a draft PR stacked on PR #3 (branch `claude/optimistic-pascal-wht0oc`,
-[mbaliga/mail#3](https://github.com/mbaliga/mail/pull/3)); PR #2 is merged into `main`.
-CI (`build-test`) was green on every pushed commit. **Nothing has been run on a real phone.** Everything
-below is verified by unit tests, Robolectric render tests (screens in `app/build/screens/`, uploaded as a CI
-artifact) and CI only.
+State as of branch `claude/mail-release-candidate` (22 Dec 2026), which brings together Rules v2 (#6), the
+application ID, icon and store listing (#1), the Hyle bump (#7) and signed releases (#8). **Nothing has been
+run on a real phone.** CI tests the engine against a real Dovecot, and drives the shrunk release build on an
+emulator from first run to a sent message. What is left for a phone is in `DEVICE_CHECKS.md`; what is left
+for the store is in `docs/store/play-console.md`. Sections 4, 5 and 7 below predate this branch where they
+speak of releases, signing or the store listing.
 
 ## 1. What it is
 An Android mail app for IMAP, POP3 and JMAP providers (Gmail, iCloud, Outlook, 365, Yahoo, AOL, Fastmail, Proton
@@ -97,11 +98,10 @@ natural language ≈ 1.5 ms (JVM, not a phone).
    it falls back to the BYOK key only if allowed.
 4. Tabs: scroll positions are restored, but unsaved typing in a draft body is not (drafts autosave through the store).
 5. Providers with no logo asset (see above). The Microsoft 365 mark is hand-drawn; others are Simple Icons.
-6. `READ_MEDIA_IMAGES` may need a Play-policy justification; the feature is off until the user opts in.
+6. `READ_MEDIA_IMAGES` is not declared, so the screenshot offer is hidden; declaring it brings the offer back, with a Play declaration to answer.
 7. `ScreensTest.rules` used to time out now and then. Likely cause, fixed: the test left the previous test's `-wal`/`-shm` files to be replayed onto the next test's new database. The suite passed 10 runs in a row afterwards (it failed about one run in four before); not proven, so watch it.
 8. The thread-card view shows the focused message in the full reading view with its action bar; other messages are cards.
 9. (Done) Settings has switches for the clipboard and screenshot suggestions and the assistant's background look.
-10. PR #3 is still a draft; nothing has been merged since PR #2.
 
 ## 5. Suggested next steps
 - Install the debug APK (CI artifact `app-debug` on the latest run) on a real phone and walk: first run → add account → home →
@@ -142,7 +142,6 @@ natural language ≈ 1.5 ms (JVM, not a phone).
 - Rules v2: no way yet to see or edit the generated server script; export as Sieve (Rules room) shows the same compile.
 
 **Process**
-- Draft PR #3 is unreviewed and unmerged.
 - `ScreensTest.rules` flake: probable cause fixed (stale WAL files), 10 clean runs; keep an eye on CI.
 - CI result for the handoff commit itself not yet seen (docs only).
-- Play: justification for `READ_MEDIA_IMAGES`. Release signing and store listing have not been worked on.
+- Release signing and the store listing: see `docs/store/play-console.md`.

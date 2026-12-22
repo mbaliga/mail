@@ -14,7 +14,8 @@ concurrency:
 
 jobs:
   build-test:
-    runs-on: ubuntu-latest
+    # Pinned: 24.04 carries Dovecot 2.3, whose configuration scripts/dovecot-test-server.sh writes.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -123,7 +124,8 @@ jobs:
   # The shrunk release build on Android 16, from first run to a sent message, against the same throwaway
   # server. Unit tests cannot show whether R8 removed something the app needs; this does.
   release-on-emulator:
-    runs-on: ubuntu-latest
+    # Pinned: 24.04 carries Dovecot 2.3, whose configuration scripts/dovecot-test-server.sh writes.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

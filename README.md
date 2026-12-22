@@ -1,8 +1,8 @@
 # You've got Mail
 
-An Android mail app for every provider — Gmail, iCloud, Outlook.com, Microsoft 365, Yahoo, AOL,
-Fastmail, Proton (through Bridge), Zoho, GMX, Posteo, mailbox.org, your company's server, anything
-that speaks **IMAP, POP3 or JMAP** — built around one idea: a phone should be able to do what a
+An Android mail app for nearly every provider — Gmail, iCloud, Yahoo, AOL, Fastmail, Zoho, GMX, Posteo,
+mailbox.org, your company's server, anything that speaks **IMAP, POP3 or JMAP**, and Outlook.com and
+Microsoft 365 once the build is registered with Microsoft (see Sign-in setup) — built around one idea: a phone should be able to do what a
 desktop client does, and the things desktop clients still can't.
 
 Home is a sentence:
@@ -61,7 +61,7 @@ computer. The key is sealed in the Android Keystore and only ever sent to that p
 What a cloud model may see is the person's decision, task by task: by default only drafting,
 rewriting, translation, search and rule-writing are allowed; summaries, categories, extraction and
 the briefing stay on the phone. Finance, security and code mail never leave the device unless you
-change it, and whole accounts can be excluded. Addresses, phone numbers, card numbers, IBANs, codes
+change it, whichever task asks, and whole accounts can be excluded. Addresses, phone numbers, card numbers, IBANs, codes
 and link parameters are replaced with placeholders before sending and restored in the answer. A
 daily token budget stops a busy inbox from draining a key. Every model-written line carries Hyle's
 provenance mark — a filled radium disc for *this phone*, a hollow cyan ring for *a cloud model*.
@@ -75,7 +75,7 @@ answer is retried on a fallback model by the API rather than failing.
 
 - **Section switcher.** The hamburger opens a card stack: a compact label list on the left follows a vertical pager of gradient cards. Four levels: *Home* (how much mail you've got), *All accounts* (Inbox, Outbox, Sent, Drafts, Trash, Spam…), *Views* (your saved searches) and *Accounts* — pick one to drill into its own folders.
 - **Search.** One grammar for everything (typed or natural language). Typeahead completes operators, people, folders, categories and dates; results show the matching snippet with the hit in bold; "Refine" chips are facets (sender, year, category, has files, unread) computed from the current results.
-- **Attach by asking.** In compose, the mail icon opens a live search ("the conversation with Priya about the lease in March"). Attach the messages as `.eml`, quote them, or hand them to the writing assistant as background (sensitivity checks still apply). A just-taken screenshot or copied clipboard content is offered as a one-tap suggestion; the clipboard is only peeked at (type and age) until you accept, and screenshots need the optional photo permission (Play review may ask you to justify `READ_MEDIA_IMAGES`; the feature is off until you opt in).
+- **Attach by asking.** In compose, the mail icon opens a live search ("the conversation with Priya about the lease in March"). Attach the messages as `.eml`, quote them, or hand them to the writing assistant as background (sensitivity checks still apply). A just-taken screenshot or copied clipboard content is offered as a one-tap suggestion; the clipboard is only peeked at (type and age) until you accept, and the screenshot offer appears only in a build whose manifest declares `READ_MEDIA_IMAGES`. The store build does not: Play reserves that permission for apps whose main purpose needs all photos.
 - **Speed.** `PerfTest` seeds 100,000 messages and enforces budgets. Typical times on a JVM dev machine: list a folder ≈ 5 ms, 1,500 rows ≈ 19 ms, FTS word search ≈ 55 ms, natural language ≈ 1.5 ms. Totals are counted after the rows appear, so lists never wait on counting. Startup builds the database off the main thread, and a hand-written baseline profile is included (not measured on a device). Run `./gradlew :mail-core:test -Dmail.perf.n=100000`.
 
 ## Architecture
@@ -119,7 +119,14 @@ over it.
 ## Sign-in setup
 
 Most providers work with an app password and need no setup at all; the account screen shows the
-exact steps for each (iCloud, Yahoo, AOL, Zoho, GMX, …).
+exact steps for each (iCloud, Yahoo, AOL, Zoho, GMX, …). Google and Microsoft each want the app
+registered once by its owner. A build that is not registered never shows a button that would fail:
+Gmail asks for an app password, and Outlook.com and Microsoft 365 say they can't be added yet.
+
+| | What to set (local.properties, or a repository *variable* for the signed-release workflow) |
+|---|---|
+| Google | `GOOGLE_SIGN_IN_ENABLED=true` |
+| Microsoft | `MICROSOFT_CLIENT_ID=<application (client) id>` |
 
 **Gmail with Google sign-in** uses Google's on-device Authorization API (Play services): no client
 secret and no backend. It needs the app registered once in a Google Cloud project:
@@ -127,10 +134,11 @@ secret and no backend. It needs the app registered once in a Google Cloud projec
 1. Create a project at console.cloud.google.com, enable the **Gmail API**, and configure the OAuth
    consent screen with the scope `https://mail.google.com/`.
 2. Create an **OAuth client ID** of type *Android* with package `com.asoc.youvegotmail` and the SHA-1 of
-   your signing key (`./gradlew :app:signingReport`).
-
-Until then, Gmail works with an app password (Google Account → Security → 2-Step Verification →
-App passwords).
+   the certificate the installed app is signed with. For a Play install that is Play's **app signing**
+   certificate (Play Console → App integrity), not the upload key; a sideloaded build needs a client of its own.
+3. `https://mail.google.com/` is a *restricted* scope: until Google has verified the app, only the test
+   users listed on the consent screen can sign in.
+4. Build with `GOOGLE_SIGN_IN_ENABLED=true`.
 
 **Microsoft (Outlook.com, Microsoft 365)** uses OAuth with PKCE (AppAuth). Register an app in
 Entra ID (portal.azure.com → App registrations) as a public client with redirect URI
@@ -145,8 +153,8 @@ MICROSOFT_CLIENT_ID=00000000-0000-0000-0000-000000000000
 authenticated SMTP for the mailbox.
 
 **Fastmail** uses JMAP with an API token (Settings → Privacy & Security → Integrations).
-**Proton Mail** works through Proton Mail Bridge on a computer on your network. **Tuta** and
-**HEY** offer no standard access; the app says so instead of failing.
+**Proton Mail** opens to other mail apps only through Proton Mail Bridge, which runs on a computer, and
+**Tuta** and **HEY** offer no standard access; the app says so instead of failing.
 
 ## Building
 
@@ -157,6 +165,10 @@ git submodule update --init --recursive
 ```bash
 ./gradlew :mail-core:test :mail-ai:test :app:testDebugUnitTest :app:assembleDebug
 ```
+
+`scripts/dovecot-test-server.sh` starts a throwaway Dovecot and SMTP server; with `MAIL_DOVECOT` set to its
+directory, `:mail-core:test` also runs the engine against it. CI does that, and then drives the shrunk release
+build on an emulator from first run to a sent message (`scripts/emulator-check.py`).
 
 JDK 17 and an Android SDK with platform 36 are needed. `:app:testDebugUnitTest` also renders every
 main screen on the JVM (Robolectric + Roborazzi) into `app/build/screens/` and boots the real

@@ -1,12 +1,9 @@
 # images/
 
-Nothing is committed here yet. Play needs these before the first upload
+Only the icon is committed. Play needs these before the first upload
 (`Personal-Tracker/store/ASSET_SPECS.md` section 1):
 
-- `icon.png` 512x512, 32-bit PNG, no alpha. **Not created.** The only artwork in the repo is the
-  launcher icon at `app/src/main/res/mipmap-xxxhdpi/ic_launcher.png`, which is 192x192 RGBA.
-  Scaling that up 2.7 times would give a blurry store icon, so it was left alone. Export the
-  original artwork at 512x512 without transparency.
+- `icon.png` 512x512. Committed.
 - `featureGraphic.png` 1024x500, no alpha
 - `phoneScreenshots/` 2 to 8 frames, 1080x1920 is the safe size. **Device only**: take them on a
   phone. Suggested frames: Home (the sentence, the tabs, the one-line list), a selection with the
