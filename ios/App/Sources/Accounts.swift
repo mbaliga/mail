@@ -33,8 +33,12 @@ struct SetupPage: View {
     @State private var secret = ""
     @State private var manual = false
     @State private var user = ""
-    @State private var imapHost = "", imapPort = "993", imapTls = true
-    @State private var smtpHost = "", smtpPort = "465", smtpTls = true
+    @State private var imapHost = ""
+    @State private var imapPort = "993"
+    @State private var imapTls = true
+    @State private var smtpHost = ""
+    @State private var smtpPort = "465"
+    @State private var smtpTls = true
     @State private var error = ""
     @State private var busy = false
 

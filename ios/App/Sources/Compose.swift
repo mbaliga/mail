@@ -91,7 +91,10 @@ struct ComposePage: View {
             guard let item else { return }
             photo = nil
             Task {
-                guard let d = try? await item.loadTransferable(type: Data.self) else { return error = "That photo could not be read." }
+                guard let d = try? await item.loadTransferable(type: Data.self) else {
+                    error = "That photo could not be read."
+                    return
+                }
                 let type = item.supportedContentTypes.first { $0.conforms(to: .image) }
                 attach("photo.\(type?.preferredFilenameExtension ?? "jpg")", type?.preferredMIMEType, d)
             }
