@@ -1,5 +1,4 @@
 import QtQuick 2.12
-import QtQuick.Layouts 1.12
 import "."
 
 // A black bar with a centred title over the white sheet, as every page of the Android app has.

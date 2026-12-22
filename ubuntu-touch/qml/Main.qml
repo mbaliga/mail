@@ -11,7 +11,7 @@ Window {
     color: "#000000"
     AppUi {
         anchors.fill: parent
-        webView: mailBackend.webView
+        webView: mailBackend ? mailBackend.webView : false
         // The on-screen keyboard covers the window; what is being typed must stay above it.
         keyboard: Qt.inputMethod.visible ? Qt.inputMethod.keyboardRectangle.height / uiScale : 0
         backend: mailBackend

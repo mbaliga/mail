@@ -104,7 +104,7 @@ jobs:
       - name: What it looked like
         if: always() && github.event_name == 'pull_request'
         run: |
-          for p in pictures/*.png; do
+          for p in $(ls pictures/*.png); do
             convert "$p" -resize 400x -quality 72 -background white -alpha remove /tmp/p.jpg
             echo "PICTURE $(basename "$p" .png)"; base64 -w0 /tmp/p.jpg; echo
           done

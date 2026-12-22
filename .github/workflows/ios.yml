@@ -61,22 +61,6 @@ jobs:
         if: failure()
         run: tail -60 /tmp/ygm-mail/dovecot.log /tmp/ygm-mail/smtp.log || true
 
-  # Temporary: is the Dovecot 2.4 half of the script right? Homebrew here is faster to get than a Mac.
-  brew-dovecot:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - run: |
-          BREW=/home/linuxbrew/.linuxbrew/bin
-          HOMEBREW_NO_AUTO_UPDATE=1 $BREW/brew install dovecot 2>&1 | tail -5
-          ls $BREW/../opt/dovecot/sbin || true
-          python3 -m venv /tmp/venv && /tmp/venv/bin/pip -q install aiosmtpd==1.4.6
-          sudo env "PATH=/tmp/venv/bin:$BREW/../opt/dovecot/sbin:$BREW:$PATH" bash scripts/dovecot-test-server.sh start /tmp/ygm-mail || true
-          sudo tail -30 /tmp/ygm-mail/dovecot.log || true
-          python3 scripts/seed-test-mail.py /tmp/ygm-mail
-          (printf 'a login ada@example.test "correct horse"\r\nb list "" "*"\r\nc select INBOX\r\nd logout\r\n'; sleep 3) | openssl s_client -quiet -connect localhost:10993 2>/dev/null
-
   ios-macos:
     runs-on: macos-latest
     timeout-minutes: 60
