@@ -55,7 +55,8 @@ object Providers {
         auth = listOf(AuthKind.OAUTH2, AuthKind.APP_PASSWORD), oauthProvider = "google",
         appPasswordUrl = "https://myaccount.google.com/apppasswords",
         setupSteps = listOf(
-            "Sign in with Google, or use an app password: turn on 2-Step Verification, then create an app password at myaccount.google.com/apppasswords.",
+            "Gmail needs an app password for this. Turn on 2-Step Verification in your Google Account first.",
+            "Then create one at myaccount.google.com/apppasswords and paste it here. It is 16 letters, and it is not your Google password.",
             "Google Workspace admins may need to allow IMAP for your organisation.",
         ),
     )
@@ -135,12 +136,10 @@ object Providers {
         id = "proton", name = "Proton Mail",
         domains = setOf("proton.me", "protonmail.com", "protonmail.ch", "pm.me"),
         mxSuffixes = setOf("protonmail.ch"),
-        imap = ServerTemplate("127.0.0.1", 1143, Security.STARTTLS), smtp = ServerTemplate("127.0.0.1", 1025, Security.STARTTLS),
-        auth = listOf(AuthKind.PASSWORD),
-        setupSteps = listOf(
-            "Proton encrypts end to end and has no IMAP of its own. It works only through Proton Mail Bridge, which runs on a computer.",
-            "If Bridge runs on a computer on your network, enter that computer's address and the Bridge password manually.",
-        ),
+        // Bridge listens on the computer it runs on (127.0.0.1 there) with a certificate of its own making, so there
+        // is nothing on this phone to sign in to. Someone who has exposed a bridge can still type its servers in.
+        supported = false,
+        unsupportedReason = "Proton Mail has no IMAP or JMAP of its own. It opens to other mail apps only through Proton Mail Bridge, which runs on a computer, so it can't be added on a phone.",
     )
 
     val ZOHO = ProviderPreset(
@@ -179,6 +178,7 @@ object Providers {
         mxSuffixes = setOf("yandex.net", "yandex.ru"),
         imap = imap("imap.yandex.com"), smtp = smtp("smtp.yandex.com"),
         auth = listOf(AuthKind.APP_PASSWORD), appPasswordUrl = "https://id.yandex.com/security/app-passwords",
+        setupSteps = listOf("Allow IMAP in Yandex Mail settings → Email clients, then create an app password for Mail."),
     )
 
     val MAILRU = ProviderPreset(
@@ -186,6 +186,7 @@ object Providers {
         domains = setOf("mail.ru", "inbox.ru", "list.ru", "bk.ru"),
         imap = imap("imap.mail.ru"), smtp = smtp("smtp.mail.ru"),
         auth = listOf(AuthKind.APP_PASSWORD),
+        setupSteps = listOf("Create a password for external apps in your Mail.ru account's security settings and paste it here."),
     )
 
     val QQ = ProviderPreset(
@@ -267,7 +268,7 @@ object Providers {
     )
 
     /** The account picker's shortlist, in the order people look for them. */
-    val featured: List<ProviderPreset> = listOf(GMAIL, ICLOUD, OUTLOOK, MICROSOFT_365, YAHOO, FASTMAIL, AOL, PROTON)
+    val featured: List<ProviderPreset> = listOf(GMAIL, ICLOUD, OUTLOOK, MICROSOFT_365, YAHOO, FASTMAIL, AOL)
 
     fun byId(id: String): ProviderPreset? = all.firstOrNull { it.id == id }
 

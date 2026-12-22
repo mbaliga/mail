@@ -25,6 +25,10 @@ open class AuthenticationException(message: String, val serverText: String? = nu
 /** TLS could not be established or the certificate did not verify. Never silently downgraded. */
 class CertificateException(message: String, cause: Throwable? = null) : MailException(message, cause)
 
+/** The connection would carry a password readable across the internet. Refused before anything is sent. */
+class InsecureConnectionException(host: String) :
+    MailException("$host is on the internet, so an unencrypted connection would expose your password. Choose TLS or STARTTLS.")
+
 /** What protocol traffic looks like in a debug log — with every credential already removed. */
 fun interface ProtocolLog {
     fun line(direction: Char, text: String)
@@ -36,7 +40,7 @@ fun interface ProtocolLog {
 
 /**
  * A byte stream to a mail server: TLS from the first byte, upgraded by STARTTLS, or (only when a
- * user insists, for a LAN bridge like Proton Bridge) plaintext.
+ * user insists, and only to a server on their own network — see [LocalNetwork]) plaintext.
  *
  * Kept behind an interface so protocol tests drive scripted servers over in-memory pipes and the
  * Android app can supply its own socket policy (network binding, traffic tagging).
@@ -65,13 +69,27 @@ class SocketTransportFactory(
     override fun open(host: String, port: Int, security: Security, connectTimeoutMs: Int, readTimeoutMs: Int): Transport {
         val raw = Socket()
         try {
-            raw.connect(InetSocketAddress(host, port), connectTimeoutMs)
+            val target = InetSocketAddress(host, port)
+            // Checked on the address actually being connected to, so no name can point it elsewhere.
+            if (security == Security.NONE && target.address?.let(LocalNetwork::isLocal) == false) {
+                throw InsecureConnectionException(host)
+            }
+            raw.connect(target, connectTimeoutMs)
             raw.soTimeout = readTimeoutMs
             raw.keepAlive = true
             raw.tcpNoDelay = true
+        } catch (e: InsecureConnectionException) {
+            runCatching { raw.close() }
+            throw e
         } catch (e: IOException) {
             runCatching { raw.close() }
-            throw MailException("Could not reach $host:$port — ${e.message}", e)
+            val why = when (e) {
+                is java.net.UnknownHostException -> "no server has that name"
+                is java.net.SocketTimeoutException -> "it didn't answer in time"
+                is java.net.ConnectException -> "it isn't accepting connections"
+                else -> e.message
+            }
+            throw MailException("Could not reach $host:$port — $why", e)
         }
         val t = SocketTransport(raw, host, port, sslFactory)
         if (security == Security.SSL_TLS) t.upgrade()
@@ -99,7 +117,8 @@ class SocketTransport(
             ssl.sslParameters = ssl.sslParameters.apply {
                 // Hostname verification is the platform's job when this is set — not optional.
                 endpointIdentificationAlgorithm = "HTTPS"
-                serverNames = listOf(SNIHostName(host))
+                // SNI carries names only; an address (a server on the person's own network) has none to send.
+                if (host.any(Char::isLetter) && ':' !in host) runCatching { serverNames = listOf(SNIHostName(host)) }
             }
             ssl.soTimeout = socket.soTimeout
             ssl.startHandshake()

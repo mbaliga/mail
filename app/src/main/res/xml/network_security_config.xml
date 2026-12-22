@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- HTTPS everywhere by default. Cleartext is permitted only because a person may point the app at
-     a model server on their own network (Ollama, LM Studio on http://192.168.x.x), which Android's
-     config cannot express as an address range. The app itself never chooses an http:// endpoint;
-     mail protocols use TLS unless the person explicitly configures a plaintext LAN bridge. -->
+<!-- Cleartext is permitted here only because a person may point the app at a server on their own
+     network (Ollama on http://192.168.x.x, a mail bridge), which this file cannot express as an
+     address range. The range is enforced in code instead, for every connection the app makes:
+     mail-core's LocalNetwork (mail sockets) and CleartextGuard (HTTP), and HtmlBody for images in
+     mail. Nothing unencrypted leaves the person's own network. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>

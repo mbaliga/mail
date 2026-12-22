@@ -3,6 +3,7 @@ package dev.aarso.mail.discovery
 import dev.aarso.mail.model.AuthKind
 import dev.aarso.mail.model.IncomingProtocol
 import dev.aarso.mail.model.Security
+import dev.aarso.mail.net.TransportFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -46,7 +47,10 @@ data class DiscoveredConfig(
  *     or Zoho is recognised by where its mail is delivered, so `you@yourcompany.com` "just works".
  *  3. Mozilla's ISPDB (the database Thunderbird uses) and the domain's own autoconfig file.
  *  4. RFC 6186 SRV records and RFC 8620 JMAP discovery.
- *  5. Conventional guesses (imap.domain:993, smtp.domain:465/587), verified by connecting.
+ *  5. Conventional guesses (imap.domain:993, smtp.domain:465/587); [confirmGuesses] keeps those that answer.
+ *
+ * Only encrypted servers are ever suggested. A server without TLS can be typed in by hand, for the
+ * person's own network.
  *
  * DNS goes over HTTPS (DoH) because Android exposes no SRV/MX lookups to apps below API 29 and none
  * that work identically on the JVM test host.
@@ -201,11 +205,12 @@ class AutoDiscovery(
         }.distinct().ifEmpty { listOf(AuthKind.PASSWORD) }
 
         val smtp = servers("outgoingServer").filter { it.first == "smtp" }.map { it.second }
-            .sortedBy { if (it.security == Security.SSL_TLS) 0 else if (it.security == Security.STARTTLS) 1 else 2 }.firstOrNull()
+            .filter { it.security != Security.NONE }
+            .sortedBy { if (it.security == Security.SSL_TLS) 0 else 1 }.firstOrNull()
         return servers("incomingServer")
-            .filter { it.first == "imap" || it.first == "pop3" }
-            // IMAP over POP, encrypted over plain.
-            .sortedWith(compareBy({ if (it.first == "imap") 0 else 1 }, { if (it.second.security == Security.NONE) 1 else 0 }))
+            .filter { (it.first == "imap" || it.first == "pop3") && it.second.security != Security.NONE }
+            // IMAP over POP.
+            .sortedBy { if (it.first == "imap") 0 else 1 }
             .map { (type, server, username) ->
                 DiscoveredConfig(source, null, if (type == "imap") IncomingProtocol.IMAP else IncomingProtocol.POP3,
                     server, smtp, null, username, authKinds)
@@ -223,6 +228,31 @@ class AutoDiscovery(
         .replace("%EMAILDOMAIN%", email.substringAfterLast('@'))
 
     // ---- Guesses ----
+
+    /**
+     * Drop guessed servers that do not answer, and settle which sending port does. A guess that was
+     * never checked would ask for a password and then fail on a host name the person never typed.
+     */
+    suspend fun confirmGuesses(
+        configs: List<DiscoveredConfig>,
+        answers: suspend (ServerTemplate) -> Boolean = ::answers,
+    ): List<DiscoveredConfig> = coroutineScope {
+        configs.map { c ->
+            async {
+                val incoming = c.incoming
+                if (c.source != DiscoverySource.GUESS || incoming == null) return@async c
+                if (!answers(incoming)) return@async null
+                val smtp = c.smtp ?: return@async c
+                val ports = listOf(smtp, smtp.copy(port = 587, security = Security.STARTTLS))
+                c.copy(smtp = ports.firstOrNull { answers(it) } ?: smtp)
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    /** Whether something accepts a connection there (with a valid certificate, for a TLS port). Sends nothing. */
+    private suspend fun answers(s: ServerTemplate): Boolean = withContext(Dispatchers.IO) {
+        runCatching { TransportFactory.DEFAULT.open(s.host, s.port, s.security, 5_000, 5_000).close() }.isSuccess
+    }
 
     private fun guesses(domain: String, email: String, mx: List<String>): List<DiscoveredConfig> {
         val hosts = buildList {

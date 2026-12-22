@@ -19,6 +19,8 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import dev.aarso.mail.net.CleartextGuard
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -71,7 +73,14 @@ private val JSON_TYPE = "application/json".toMediaType()
 private fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(20, TimeUnit.SECONDS)
     .readTimeout(180, TimeUnit.SECONDS)
+    .addInterceptor(CleartextGuard)
     .build()
+
+/** Null when mail text may be sent to [baseUrl]: https anywhere, http only to the person's own network. */
+private fun refusal(baseUrl: String): String? {
+    val u = baseUrl.toHttpUrlOrNull() ?: return "Enter the server's address"
+    return if (CleartextGuard.allows(u.scheme, u.host)) null else CleartextGuard.MESSAGE
+}
 
 private fun Response.failure(provider: String): EngineException = when (code) {
     401, 403 -> EngineException("$provider rejected the API key ($code)", retryable = false)
@@ -101,6 +110,7 @@ class OpenAiCompatibleEngine(
     private val base = baseUrl.trimEnd('/')
 
     override suspend fun availability(): Availability = when {
+        refusal(base) != null -> Availability.Unavailable(refusal(base)!!)
         model.isBlank() -> Availability.Unavailable("Choose a model")
         kind != CloudKind.OPENAI_COMPATIBLE && apiKey.isNullOrBlank() -> Availability.Unavailable("No API key")
         else -> Availability.Ready

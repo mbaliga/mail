@@ -153,6 +153,7 @@ fun AppRoot(app: AppState) {
                     Screen.Outbox -> OutboxScreen { app.back() }
                     is Screen.External -> ExternalMessage(screen) { app.back() }
                     Screen.Shortcuts -> Shortcuts { app.back() }
+                    Screen.Privacy -> dev.aarso.mail.app.ui.settings.PrivacyScreen { app.back() }
                 }
             } }
         }

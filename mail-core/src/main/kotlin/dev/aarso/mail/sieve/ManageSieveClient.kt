@@ -236,7 +236,7 @@ class ManageSieveClient(private val transport: Transport, private val log: Proto
 
         /** Open a session: connect, read capabilities, upgrade with STARTTLS (or use a TLS-from-the-start port), sign in. */
         fun connect(factory: TransportFactory, host: String, port: Int, user: String, password: String, security: Security = Security.STARTTLS, log: ProtocolLog = ProtocolLog.NONE): ManageSieveClient {
-            val transport = factory.open(host, port, if (security == Security.SSL_TLS) Security.SSL_TLS else Security.NONE)
+            val transport = factory.open(host, port, if (security == Security.SSL_TLS) Security.SSL_TLS else Security.STARTTLS)
             val client = ManageSieveClient(transport, log)
             try {
                 client.greeting()

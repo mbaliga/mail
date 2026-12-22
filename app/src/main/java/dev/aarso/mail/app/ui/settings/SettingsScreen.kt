@@ -131,7 +131,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             ChoiceRow("Undo send window", listOf(0, 5, 10, 20, 30), s.undoSendSeconds, { if (it == 0) "Off" else "$it s" }, { v -> g.updateSettings { it.copy(undoSendSeconds = v) } })
             SwitchRow("Offer what I just copied", s.suggestClipboard, { v -> g.updateSettings { it.copy(suggestClipboard = v) } },
                 subtitle = "While writing, suggests attaching or using the clipboard. Only its type and age are looked at until you accept.")
-            SwitchRow("Offer my latest screenshot", s.suggestScreenshots, { v ->
+            if (g.attachSuggestions.screenshotsPossible) SwitchRow("Offer my latest screenshot", s.suggestScreenshots, { v ->
                 if (!v) g.updateSettings { it.copy(suggestScreenshots = false) }
                 else scope.launch {
                     // Reading screenshots needs photo access; without it the switch stays off.
@@ -186,6 +186,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             SectionLabel("About")
             Text("You've got Mail ${BuildConfig.VERSION_NAME}", style = Type.body)
             Text("IMAP, POP3, JMAP and SMTP, written for this app. Your mail and keys stay on this phone; cloud models see only what you allow.", style = Type.small.copy(color = Palette.SheetInkDim))
+            TextAction("Privacy policy", Palette.Navy, { app.open(Screen.Privacy) })
             Text("Typeface: Hyle Grotesk Classic (SIL Open Font License).", style = Type.small.copy(color = Palette.SheetInkDim), modifier = Modifier.padding(top = 4.dp))
             if (BuildConfig.DEBUG) TextAction("Preview the crash screen", Palette.Navy, {
                 bridge.launch(com.asystemofcells.crashrecovery.CrashRecovery.previewIntent(g.context, "You've got Mail").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -195,10 +196,11 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 
     removing?.let { a ->
-        ConfirmDialog("Remove ${a.email}?", "Its mail is deleted from this phone (not from the server), and its saved password is forgotten.", "Remove", { removing = null }) {
+        ConfirmDialog("Remove ${a.email}?", "Its mail, drafts and the people known only from it are deleted from this phone, and its saved password is forgotten. Nothing is deleted from the server.", "Remove", { removing = null }) {
             removing = null
             editing = null
             scope.launch {
+                runCatching { g.sieve.forget(a.id) }
                 g.secrets.delete(a.secret)
                 a.outgoingSecret?.let { g.secrets.delete(it) }
                 g.store.deleteAccount(a.id)

@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateListOf
 import dev.aarso.mail.ai.MailAi
 import dev.aarso.mail.ai.RewriteStyle
+import dev.aarso.mail.ai.Sensitivity
 import dev.aarso.mail.app.platform.AttachSuggestions
 import dev.aarso.mail.mime.Eml
 import dev.aarso.mail.app.ui.LocalApp
@@ -259,7 +260,7 @@ fun ComposeScreen(initial: Draft, onClose: () -> Unit) {
                     onDismiss = { dismissed += c.key; clip = null },
                 )
                 c != null -> SuggestionRow("You copied ${c.label}. Attach it?", onAccept = { takeClip(false) }, onDismiss = { dismissed += c.key; clip = null })
-                !settings.suggestScreenshots && !settings.screenshotPromptDismissed -> SuggestionRow(
+                g.attachSuggestions.screenshotsPossible && !settings.suggestScreenshots && !settings.screenshotPromptDismissed -> SuggestionRow(
                     "Offer your latest screenshot here when you've just taken one? Needs access to your photos.",
                     acceptLabel = "Turn on",
                     onAccept = {
@@ -390,7 +391,7 @@ private fun AssistSheet(draft: Draft, context: MailAi.DraftContext, onDismiss: (
                     val replyTo = draft.sourceMessageId?.let { id -> g.store.header(id)?.let { it to g.store.body(id) } }
                     val name = g.accountsNow().firstOrNull { it.id == draft.accountId }?.displayName ?: draft.from.name ?: ""
                     runCatching {
-                        g.ai.draftStream(intent, replyTo, name, context = context, onEngine = { onDevice = it.onDevice }).collect { out += it }
+                        g.ai.draftStream(intent, replyTo, name, context = context, accountId = draft.accountId, onEngine = { onDevice = it.onDevice }).collect { out += it }
                     }
                     if (out.isBlank()) app.say("No model can write right now — check Settings → Intelligence")
                     running = false
@@ -408,7 +409,10 @@ private fun AssistSheet(draft: Draft, context: MailAi.DraftContext, onDismiss: (
                     if (mine.isBlank() || running) return@SheetChip
                     running = true
                     scope.launch {
-                        val r = g.ai.rewrite(mine, s)
+                        // Where these words may go follows the account they leave from and the message they answer.
+                        val answers = draft.sourceMessageId?.let { g.store.header(it) }
+                        val about = Sensitivity.of(Sensitivity(accountId = draft.accountId), Sensitivity(answers?.category, answers?.accountId))
+                        val r = g.ai.rewrite(mine, s, about)
                         if (r != null) { out = r.value; onDevice = r.onDevice } else app.say("No model can rewrite right now")
                         running = false
                     }

@@ -471,6 +471,11 @@ class ScreensTest {
     }
 
     @Test fun settingsSwitchesForTheSuggestionsAndTheAssistant() {
+        // The store build does not declare photo access, so the screenshot switch is there only in a build that does.
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        org.robolectric.Shadows.shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).apply {
+            requestedPermissions = requestedPermissions.orEmpty() + android.Manifest.permission.READ_MEDIA_IMAGES
+        }
         show("settings-switches", waitFor = "Offer what I just copied") { dev.aarso.mail.app.ui.settings.SettingsScreen {} }
         assertTrue(graph.settings.value.suggestClipboard); assertTrue(graph.settings.value.assistantAuto); assertFalse(graph.settings.value.suggestScreenshots)
         rule.onNodeWithText("Offer what I just copied").performScrollTo().performClick()
@@ -481,6 +486,43 @@ class ScreensTest {
         rule.onNodeWithText("Offer my latest screenshot").performScrollTo().performClick()
         rule.waitForIdle()
         assertFalse(graph.settings.value.suggestScreenshots)
+    }
+
+    @Test fun withoutPhotoAccessTheScreenshotOfferIsNotShown() {
+        show("settings-no-photos", waitFor = "Offer what I just copied") { dev.aarso.mail.app.ui.settings.SettingsScreen {} }
+        rule.onAllNodesWithText("Offer my latest screenshot").assertCountEquals(0)
+    }
+
+    private fun setUp(address: String, waitFor: String, name: String) {
+        show("$name-address", waitFor = "WORKS WITH") { dev.aarso.mail.app.ui.accounts.AccountSetupScreen(null) {} }
+        rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performTextInput(address)
+        rule.onNodeWithText("Continue").performClick()
+        rule.waitUntil(20_000) { rule.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/screens/$name.png")
+    }
+
+    // This build is registered with neither Google nor Microsoft, as a build without those ids always is.
+    @Test fun gmailAsksForAnAppPasswordAndSaysHowToMakeOne() {
+        setUp("ada@gmail.com", "myaccount.google.com/apppasswords", "setup-gmail")
+        rule.onNodeWithText("Create an app password").assertExists()
+        rule.onAllNodesWithText("Gmail account").assertCountEquals(0)
+    }
+
+    @Test fun outlookSaysItCannotBeAddedInsteadOfAskingForAPassword() {
+        setUp("ada@outlook.com", "isn't registered with Microsoft yet", "setup-outlook")
+        rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).assertCountEquals(0)
+        rule.onNodeWithText("Use another address").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Continue").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun protonSaysWhyItNeedsAComputer() = setUp("ada@proton.me", "Proton Mail Bridge", "setup-proton")
+
+    @Test fun aPasswordProviderShowsWhatToTurnOnFirst() = setUp("ada@gmx.net", "POP3/IMAP access", "setup-gmx")
+
+    @Test fun privacyPolicyIsReadableInTheApp() {
+        show("privacy", waitFor = "The short version") { dev.aarso.mail.app.ui.settings.PrivacyScreen {} }
+        rule.onNodeWithText("the text of your mail is sent to that provider", substring = true).assertExists()
     }
 
     @Test fun reader() = show("reader", waitFor = "refund") { ReaderScreen(firstId, emptyList()) {} }

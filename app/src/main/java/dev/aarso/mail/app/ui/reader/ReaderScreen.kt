@@ -217,10 +217,12 @@ fun ReaderContent(h: MessageHeader, onDone: () -> Unit, onNavigate: (Int) -> Uni
     fun forward() = scope.launch {
         val a = g.store.account(h.accountId) ?: return@launch
         // Attachments travel with a forward: fetch them now so the outbox can send offline later.
-        val atts = h.parts.filter { it.isAttachment }.mapNotNull { p ->
+        val wanted = h.parts.filter { it.isAttachment }
+        val atts = wanted.mapNotNull { p ->
             val bytes = runCatching { g.sync.fetchPart(h.id, p) }.getOrNull() ?: return@mapNotNull null
             g.files.stage(bytes, p.fileName ?: "attachment", p.mimeType)
         }
+        if (atts.size < wanted.size) app.say("Couldn't fetch ${wanted.size - atts.size} of ${wanted.size} attachments. They are not in this forward.")
         app.compose(Drafts.forward(a, h, body, atts))
     }
 
@@ -346,7 +348,7 @@ fun ReaderContent(h: MessageHeader, onDone: () -> Unit, onNavigate: (Int) -> Uni
                     if (extraction == null) scope.launch {
                         working = "extract"
                         extraction = g.ai.extract(h, body)
-                        if (extraction == null) app.say("Nothing found")
+                        if (extraction == null) app.say("No model can look for dates right now — see Settings → Intelligence")
                         working = null
                     }
                 })
@@ -354,7 +356,7 @@ fun ReaderContent(h: MessageHeader, onDone: () -> Unit, onNavigate: (Int) -> Uni
                     if (translated != null) translated = null else scope.launch {
                         working = "translate"
                         val text = body?.text ?: body?.html?.let { HtmlText.toText(it) } ?: h.preview
-                        translated = g.ai.translate(text, java.util.Locale.getDefault().displayLanguage)?.let { "Translated by ${it.engineLabel}" to it.value }
+                        translated = g.ai.translate(h, text, java.util.Locale.getDefault().displayLanguage)?.let { "Translated by ${it.engineLabel}" to it.value }
                         if (translated == null) app.say("No model can translate right now — download one in Settings → Intelligence")
                         working = null
                     }
@@ -456,10 +458,10 @@ fun ReaderContent(h: MessageHeader, onDone: () -> Unit, onNavigate: (Int) -> Uni
                             onDone()
                         }
                     }
-                    item("Show original") { scope.launch { source = g.sync.fetchRaw(h.id)?.let { String(it, Charsets.UTF_8) } ?: run { app.say("Couldn't fetch the original"); null } } }
+                    item("Show original") { scope.launch { source = runCatching { g.sync.fetchRaw(h.id) }.getOrNull()?.let { String(it, Charsets.UTF_8) } ?: run { app.say("Couldn't fetch the original"); null } } }
                     item("Save as .eml") {
                         scope.launch {
-                            val raw = g.sync.fetchRaw(h.id) ?: return@launch app.say("Couldn't fetch the original")
+                            val raw = runCatching { g.sync.fetchRaw(h.id) }.getOrNull() ?: return@launch app.say("Couldn't fetch the original")
                             val uri = bridge.createDocument(Drafts.baseSubject(h.subject).take(60).ifBlank { "message" } + ".eml", "message/rfc822") ?: return@launch
                             runCatching { g.context.contentResolver.openOutputStream(uri)?.use { it.write(raw) } }.onSuccess { app.say("Saved") }
                         }

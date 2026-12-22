@@ -3,7 +3,6 @@ package dev.aarso.mail.ai
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.onCompletion
 import java.util.concurrent.ConcurrentHashMap
 
 /** A model's answer, with where it was computed — shown with Hyle's provenance glyph, never by colour alone. */
@@ -107,13 +106,16 @@ class Intelligence(
             var produced = false
             var failed = false
             onEngine(engine)
-            engine.stream(build(engine, redactor))
+            val request = build(engine, redactor)
+            val restore = redactor?.restorer()
+            engine.stream(request)
                 .catch { failed = true }
-                .onCompletion { }
                 .collect { chunk ->
                     produced = true
-                    emit(redactor?.restore(chunk) ?: chunk)
+                    val text = restore?.invoke(chunk) ?: chunk
+                    if (text.isNotEmpty()) emit(text)
                 }
+            restore?.invoke(null)?.takeIf { it.isNotEmpty() }?.let { emit(it) }
             if (produced || !failed) return@flow
         }
     }

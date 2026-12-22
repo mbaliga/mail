@@ -123,7 +123,8 @@ class MainActivity : ComponentActivity(), ActivityBridge {
                 }
             }
         }
-        handle(intent)
+        // A recreated activity still carries the intent it was first started with; acting on it again would open the same share twice.
+        if (savedInstanceState == null) handle(intent)
         // A background Google token refresh that needs the person surfaces here.
         lifecycleScope.launch {
             graph.tokens.consents.collect { c ->

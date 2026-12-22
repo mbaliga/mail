@@ -63,6 +63,9 @@ class MailAi(
 
     private fun sensitivity(h: MessageHeader) = Sensitivity(h.category, h.accountId)
 
+    /** A request that draws on several messages may leave the phone only if every one of them may. */
+    private fun sensitivity(hs: List<MessageHeader>) = Sensitivity.of(*hs.map(::sensitivity).toTypedArray())
+
     private fun when_(ms: Long): String =
         if (ms <= 0) "" else DateTimeFormatter.ofPattern("EEE d MMM yyyy HH:mm").format(Instant.ofEpochMilli(ms).atZone(zone))
 
@@ -147,9 +150,8 @@ class MailAi(
 
     suspend fun threadSummary(messages: List<Pair<MessageHeader, MessageBody?>>): AiResult<String>? {
         if (messages.isEmpty()) return null
-        val first = messages.first().first
         return intelligence.run(
-            AiTask.THREAD_SUMMARY, sensitivity(first),
+            AiTask.THREAD_SUMMARY, sensitivity(messages.map { it.first }),
             build = { engine, r ->
                 val per = ((engine.maxInputTokens - 800) / messages.size).coerceIn(200, 2500)
                 LlmRequest(
@@ -192,8 +194,8 @@ class MailAi(
         val isEmpty: Boolean get() = messages.isEmpty() && notes.isEmpty()
     }
 
-    private fun draftSensitivity(replyingTo: Pair<MessageHeader, MessageBody?>?, ctx: DraftContext): Sensitivity =
-        Sensitivity.of(*(listOfNotNull(replyingTo?.first) + ctx.messages.map { it.first }).map(::sensitivity).toTypedArray())
+    private fun draftSensitivity(replyingTo: Pair<MessageHeader, MessageBody?>?, ctx: DraftContext, accountId: Long?): Sensitivity =
+        Sensitivity.of(Sensitivity(accountId = accountId), sensitivity(listOfNotNull(replyingTo?.first) + ctx.messages.map { it.first }))
 
     private fun draftRequest(
         intent: String, replyingTo: Pair<MessageHeader, MessageBody?>?, myName: String, language: String?,
@@ -222,21 +224,22 @@ class MailAi(
 
     fun draftStream(
         intent: String, replyingTo: Pair<MessageHeader, MessageBody?>?, myName: String, language: String? = null,
-        context: DraftContext = DraftContext(), onEngine: (LlmEngine) -> Unit = {},
+        context: DraftContext = DraftContext(), accountId: Long? = null, onEngine: (LlmEngine) -> Unit = {},
     ): Flow<String> =
-        intelligence.stream(AiTask.DRAFT, draftSensitivity(replyingTo, context),
+        intelligence.stream(AiTask.DRAFT, draftSensitivity(replyingTo, context, accountId),
             build = { engine, r -> draftRequest(intent, replyingTo, myName, language, engine, r, context) }, onEngine = onEngine)
 
     suspend fun draft(
         intent: String, replyingTo: Pair<MessageHeader, MessageBody?>?, myName: String, language: String? = null,
-        context: DraftContext = DraftContext(),
+        context: DraftContext = DraftContext(), accountId: Long? = null,
     ): AiResult<String>? =
-        intelligence.run(AiTask.DRAFT, draftSensitivity(replyingTo, context),
+        intelligence.run(AiTask.DRAFT, draftSensitivity(replyingTo, context, accountId),
             build = { engine, r -> draftRequest(intent, replyingTo, myName, language, engine, r, context) },
             parse = { text, r -> (r?.restore(text) ?: text).trim().takeIf { it.isNotEmpty() } })
 
-    suspend fun rewrite(text: String, style: RewriteStyle): AiResult<String>? = intelligence.run(
-        AiTask.REWRITE, Sensitivity.NONE,
+    /** [about] is what the draft belongs to (its account, and the message it answers), which decides where it may go. */
+    suspend fun rewrite(text: String, style: RewriteStyle, about: Sensitivity): AiResult<String>? = intelligence.run(
+        AiTask.REWRITE, about,
         build = { engine, r ->
             val input = trimToTokens(r?.redact(text) ?: text, engine.maxInputTokens - 400)
             LlmRequest(
@@ -249,8 +252,9 @@ class MailAi(
         parse = { out, r -> (r?.restore(out) ?: out).trim().takeIf { it.isNotEmpty() } },
     )
 
-    suspend fun translate(text: String, toLanguage: String): AiResult<String>? = intelligence.run(
-        AiTask.TRANSLATE, Sensitivity.NONE,
+    /** [text] is the words of [h], so the rules that protect [h] protect them. */
+    suspend fun translate(h: MessageHeader, text: String, toLanguage: String): AiResult<String>? = intelligence.run(
+        AiTask.TRANSLATE, sensitivity(h),
         build = { engine, r ->
             LlmRequest(AiTask.TRANSLATE, "Translate the user's text into $toLanguage. Keep formatting and names. Output only the translation.",
                 trimToTokens(r?.redact(text) ?: text, engine.maxInputTokens - 400), maxOutputTokens = 16000)
@@ -265,19 +269,19 @@ class MailAi(
     /** A sentence → a query in the shared grammar. The result is shown as editable chips before running. */
     suspend fun toQuery(sentence: String, todayIso: String): AiResult<String>? = intelligence.run(
         AiTask.SEARCH_QUERY, Sensitivity.NONE,
-        build = { _, _ ->
-            LlmRequest(AiTask.SEARCH_QUERY, QUERY_SYSTEM + "\nToday is $todayIso.", sentence, maxOutputTokens = 4096,
+        build = { _, r ->
+            LlmRequest(AiTask.SEARCH_QUERY, QUERY_SYSTEM + "\nToday is $todayIso.", r?.redact(sentence) ?: sentence, maxOutputTokens = 4096,
                 json = JsonSpec("query", schema("query" to str("the search query"))))
         },
-        parse = { text, _ -> parseJson(text)?.get("query")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() && it.length < 500 } },
+        parse = { text, r -> parseJson(text)?.get("query")?.jsonPrimitive?.contentOrNull?.let { r?.restore(it) ?: it }?.trim()?.takeIf { it.isNotEmpty() && it.length < 500 } },
     )
 
     /** "Archive newsletters older than a week except Stratechery" → a rule, for review before saving. */
     suspend fun toRule(sentence: String): AiResult<MailRule>? = intelligence.run(
         AiTask.RULE_FROM_TEXT, Sensitivity.NONE,
-        build = { _, _ ->
+        build = { _, r ->
             LlmRequest(
-                AiTask.RULE_FROM_TEXT, RULE_SYSTEM, sentence, maxOutputTokens = 4096,
+                AiTask.RULE_FROM_TEXT, RULE_SYSTEM, r?.redact(sentence) ?: sentence, maxOutputTokens = 4096,
                 json = JsonSpec(
                     "rule",
                     schema(
@@ -289,14 +293,15 @@ class MailAi(
                 ),
             )
         },
-        parse = { text, _ ->
+        parse = { text, r ->
             val o = parseJson(text) ?: return@run null
-            val query = o["query"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@run null
-            val actions = o["actions"]?.jsonArray?.mapNotNull { a -> action(a.jsonObject) }.orEmpty()
+            fun back(s: String) = r?.restore(s) ?: s
+            val query = o["query"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let(::back) ?: return@run null
+            val actions = o["actions"]?.jsonArray?.mapNotNull { a -> action(a.jsonObject, ::back) }.orEmpty()
             if (actions.isEmpty()) return@run null
             val scheduled = o["trigger"]?.jsonPrimitive?.contentOrNull == "scheduled"
             MailRule(
-                name = o["name"]?.jsonPrimitive?.contentOrNull?.take(80) ?: sentence.take(60),
+                name = o["name"]?.jsonPrimitive?.contentOrNull?.let(::back)?.take(80) ?: sentence.take(60),
                 query = query, actions = actions,
                 triggers = setOf(if (scheduled) RuleTrigger.SCHEDULED else RuleTrigger.NEW_MAIL),
                 intervalMinutes = o["interval_minutes"]?.jsonPrimitive?.intOrNull?.coerceIn(15, 7 * 1440) ?: 1440,
@@ -304,8 +309,8 @@ class MailAi(
         },
     )
 
-    private fun action(o: JsonObject): RuleAction? {
-        val v = o["value"]?.jsonPrimitive?.contentOrNull.orEmpty()
+    private fun action(o: JsonObject, back: (String) -> String): RuleAction? {
+        val v = back(o["value"]?.jsonPrimitive?.contentOrNull.orEmpty())
         return when (o["type"]?.jsonPrimitive?.contentOrNull) {
             "mark_read" -> RuleAction.MarkRead
             "mark_unread" -> RuleAction.MarkUnread
@@ -342,9 +347,8 @@ class MailAi(
         if (hits.isEmpty() && query != null) hits = search.search(search.parse(question), scope, limit = 8).headers
         if (hits.isEmpty()) return null
         val bodies = hits.associate { it.id to store.body(it.id) }
-        val sens = hits.firstOrNull { it.category in setOf(Category.FINANCE, Category.SECURITY, Category.OTP) }?.let(::sensitivity) ?: Sensitivity(null, hits.first().accountId)
         return intelligence.run(
-            AiTask.ASK_INBOX, sens,
+            AiTask.ASK_INBOX, sensitivity(hits),
             build = { engine, r ->
                 val per = ((engine.maxInputTokens - 1200) / hits.size).coerceIn(150, 3000)
                 val context = hits.mapIndexed { i, h -> "[${i + 1}]\n" + render(h, bodies[h.id], engine, r, per) }.joinToString("\n\n")
@@ -401,7 +405,7 @@ class MailAi(
     suspend fun briefing(greeting: String, digest: Digest, windowPhrase: String, accountPhrase: String, items: List<MessageHeader>): Pair<String, AiResult<String>?> {
         val template = templateBriefing(greeting, digest, windowPhrase, accountPhrase, items)
         val result = intelligence.run(
-            AiTask.BRIEFING, Sensitivity.NONE,
+            AiTask.BRIEFING, sensitivity(items.take(BRIEFING_ITEMS)),
             build = { _, r ->
                 LlmRequest(
                     AiTask.BRIEFING,
@@ -421,13 +425,15 @@ class MailAi(
         append("You've got ${digest.total} new ${if (digest.total == 1) "message" else "messages"} $accountPhrase $windowPhrase. ")
         val tabs = digest.tabs.filter { it.category != null }.take(4)
         if (tabs.isNotEmpty()) append(tabs.joinToString(", ") { "${it.count} ${it.label.lowercase()}" }).append(". ")
-        for (h in items.take(6)) {
+        for (h in items.take(BRIEFING_ITEMS)) {
             val line = h.tldr ?: h.subject
             append(line.trimEnd('.', ' ', '…')).append(". ")
         }
     }
 
     companion object {
+        /** How many messages the briefing reads out, and so how many decide whether a cloud model may write it. */
+        private const val BRIEFING_ITEMS = 6
         private val ACTION_TYPES = listOf(
             "mark_read", "mark_unread", "star", "archive", "trash", "spam", "pin", "mute", "move", "label", "categorize", "snooze",
             "notify_urgent", "notify_silent", "never_notify", "forward", "summarize",

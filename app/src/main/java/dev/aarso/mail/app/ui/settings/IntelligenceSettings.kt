@@ -187,6 +187,7 @@ fun IntelligenceSettings() {
                 }.getOrNull()
             }
             copying = false
+            if (path != null && !g.runtime.ensure()) app.say("The model is saved, but the on-device runtime couldn't be installed")
             if (path == null) app.say("Couldn't read that file") else { g.updateSettings { it.copy(localModelPath = path) }; app.say("Model ready") }
         }
     })
@@ -268,6 +269,10 @@ private fun EngineEditor(initial: CloudEngineConfig, preset: CloudPreset?, onDis
         if (c.kind == CloudKind.ANTHROPIC) Text(
             "Default model ${AnthropicEngine.DEFAULT_MODEL}. Requests ask for the Claude API's server-side fallback, so a refused answer is retried on a fallback model instead of failing. Pick a smaller model below for cheaper bulk work.",
             style = Type.small.copy(color = Palette.SheetInkDim), modifier = Modifier.padding(top = 4.dp),
+        )
+        Text(
+            "While this is in use, the text of your mail is sent to ${c.label} for the tasks you allow, under your own account and their terms. Finance, security and code mail stays on this phone unless you change that.",
+            style = Type.small, modifier = Modifier.padding(top = 8.dp),
         )
         if (preset?.needsKey != false) {
             LineField(key, { key = it }, if (exists) "New API key (leave empty to keep the current one)" else "API key",

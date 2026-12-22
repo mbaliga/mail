@@ -79,7 +79,32 @@ class MailStore(driver: SQLiteDriver, path: String, val text: dev.aarso.mail.sea
         }
     }
 
+    /**
+     * Remove an account and everything kept because of it: mail, drafts, outbox, reminders, and the
+     * people known only through its mail. Someone who also appears in another account's mail stays.
+     */
     suspend fun deleteAccount(id: Long) = db.write(Schema.ALL_TABLES) {
+        fun people(where: String): HashSet<String> {
+            val out = HashSet<String>()
+            forEach("SELECT from_addr, sender_addr, reply_to, to_list, cc_list, bcc_list FROM message WHERE $where", id) { r ->
+                r.textOrNull(0)?.let { out += it.lowercase() }
+                r.textOrNull(1)?.let { out += it.lowercase() }
+                for (i in 2..5) addresses(r.textOrNull(i)).forEach { out += it.normalized }
+                true
+            }
+            return out
+        }
+        val last = scalarLong("SELECT COUNT(*) FROM account WHERE id != ?", id) == 0L
+        if (last) {
+            exec("DELETE FROM contact")
+            exec("DELETE FROM ai_cache")
+            exec("DELETE FROM reminder")
+        } else {
+            val gone = people("account_id = ?")
+            gone -= people("account_id != ?")
+            for (a in gone) exec("DELETE FROM contact WHERE address = ?", a)
+        }
+        exec("DELETE FROM reminder WHERE message_id IN (SELECT id FROM message WHERE account_id = ?)", id)
         exec("DELETE FROM message_fts WHERE rowid IN (SELECT id FROM message WHERE account_id = ?)", id)
         exec("DELETE FROM pending_op WHERE account_id = ?", id)
         exec("DELETE FROM outbox WHERE account_id = ?", id)
