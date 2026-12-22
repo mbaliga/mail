@@ -240,12 +240,12 @@ final class RealServerTests: XCTestCase {
         XCTAssertEqual(try e.recall(recalled)?.subject, "not yet")
         await XCTAssertThrows(try await e.sync(account)) { if case .unreachable = $0 { return true } else { return false } }
         XCTAssertNotNil(try e.accounts().first?.error)
-        func holds(_ needle: String) throws -> Bool { try ["", "-wal"].contains { (try? Data(contentsOf: URL(fileURLWithPath: url.path + $0)))?.range(of: Data(needle.utf8)) != nil } }
+        func holds(_ needle: String) -> Bool { ["", "-wal"].contains { (try? Data(contentsOf: URL(fileURLWithPath: url.path + $0)))?.range(of: Data(needle.utf8)) != nil } }
         // The mail file never holds the password.
-        XCTAssertFalse(try holds(password))
-        XCTAssertTrue(try holds("zebrafish"))
+        XCTAssertFalse(holds(password))
+        XCTAssertTrue(holds("zebrafish"))
         try await e.removeAccount(account)
-        XCTAssertFalse(try holds("zebrafish") || holds(me))
+        XCTAssertFalse(holds("zebrafish") || holds(me))
         XCTAssertNil(try secrets.get(account))
     }
 }

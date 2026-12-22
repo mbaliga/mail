@@ -93,7 +93,7 @@ jobs:
         run: |
           HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install dovecot 2>&1 | tail -3
           python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install aiosmtpd==1.4.6
-          sudo env "PATH=$RUNNER_TEMP/venv/bin:$(brew --prefix dovecot)/sbin:$(brew --prefix dovecot)/bin:$PATH" bash scripts/dovecot-test-server.sh start /tmp/ygm-mail
+          sudo env "PATH=$RUNNER_TEMP/venv/bin:$(brew --prefix dovecot)/sbin:$(brew --prefix dovecot)/bin:$(brew --prefix openssl@3)/bin:$PATH" bash scripts/dovecot-test-server.sh start /tmp/ygm-mail
           python3 scripts/seed-test-mail.py /tmp/ygm-mail
           # This runner now trusts the server's throwaway root, as it would a provider's.
           sudo security authorizationdb write com.apple.trust-settings.admin allow

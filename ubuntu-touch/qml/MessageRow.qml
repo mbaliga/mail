@@ -34,7 +34,7 @@ SwipeDelegate {
             spacing: 2
             Item {
                 width: parent.width; height: who.height
-                T { id: who; anchors { left: parent.left; right: marks.left; rightMargin: 8 } elide: Text.ElideRight; text: row.m.who; color: row.m.seen ? Theme.sheetInkRead : Theme.sheetInk; font.family: row.m.seen ? Theme.family : Theme.bold.name }
+                T { id: who; anchors { left: parent.left; right: marks.left; rightMargin: 8 } elide: Text.ElideRight; text: row.m.who; color: row.m.seen ? Theme.sheetInkRead : Theme.sheetInk; font.bold: !row.m.seen }
                 Row {
                     id: marks
                     anchors { right: parent.right; verticalCenter: who.verticalCenter }

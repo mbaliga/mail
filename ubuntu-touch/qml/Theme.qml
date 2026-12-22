@@ -26,6 +26,7 @@ QtObject {
     property FontLoader regular: FontLoader { source: "../assets/fonts/hyle_grotesk_regular.ttf" }
     property FontLoader medium: FontLoader { source: "../assets/fonts/hyle_grotesk_medium.ttf" }
     property FontLoader bold: FontLoader { source: "../assets/fonts/hyle_grotesk_bold.ttf" }
+    // The bold file is the same family at another weight (font.bold); medium is a family of its own.
     readonly property string family: regular.name
 
     function headline(width) { return Math.max(30, Math.min(48, Math.min(width, 600) * 0.1)) }

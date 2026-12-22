@@ -107,7 +107,7 @@ Page {
                     background: Rectangle { radius: 28; color: "white"; border.color: "#d9d9d9" }
                     contentItem: Item {
                         Icon { id: mark; anchors.centerIn: parent; size: 26; tint: ""; name: "provider_" + modelData.id; visible: status === Image.Ready }
-                        T { anchors.centerIn: parent; visible: !mark.visible; text: modelData.name[0]; font.family: Theme.bold.name; font.pixelSize: 20; color: ({ yahoo: "#6001d2", fastmail: "#0067b9", yandex: "#fc3f1d" })[modelData.id] || Theme.navy }
+                        T { anchors.centerIn: parent; visible: !mark.visible; text: modelData.name[0]; font.bold: true; font.pixelSize: 20; color: ({ yahoo: "#6001d2", fastmail: "#0067b9", yandex: "#fc3f1d" })[modelData.id] || Theme.navy }
                     }
                 }
             }
@@ -120,7 +120,7 @@ Page {
                 Row {
                     width: form.width
                     topPadding: 8
-                    T { width: 24; text: index + 1; color: Theme.navy; font.family: Theme.bold.name; font.pixelSize: 15 }
+                    T { width: 24; text: index + 1; color: Theme.navy; font.bold: true; font.pixelSize: 15 }
                     T { width: parent.width - 24; wrapMode: Text.Wrap; font.pixelSize: 15; lineHeight: 1.15; text: modelData }
                 }
             }
