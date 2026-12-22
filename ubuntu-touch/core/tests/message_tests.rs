@@ -53,7 +53,7 @@ fn remote_pictures_wait_to_be_asked_for_and_tracking_pixels_never_load() {
     let mail = "<img src=\"http://shop.example/hat.jpg\" width=300 alt=Hat><img src=\"https://t.example/open.gif?u=1\" width=1 height=1><img src=\"cid:logo@x\"><img src=\"data:image/png;base64,AA==\">";
     let shut = sanitize(mail, false, &|c| (c == "logo@x").then(|| "data:image/png;base64,QUI=".into()));
     assert_eq!(shut.blocked, 1);
-    assert!(!shut.html.contains("http") && shut.html.contains("base64,QUI=") && shut.html.contains("alt=\"Hat\""));
+    assert!(!shut.html.contains("http") && shut.html.contains("base64,QUI=") && shut.html.contains("<span>Hat</span>"));
     let open = sanitize(mail, true, &|_| None);
     assert_eq!(open.blocked, 0);
     assert!(open.html.contains("src=\"https://shop.example/hat.jpg\"") && !open.html.contains("t.example"));

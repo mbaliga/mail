@@ -1,7 +1,8 @@
 [
   ["<p>a</p><script>alert(1)</script><p>b</p>", "<p>a</p><p>b</p>"],
   ["<SCRIPT src=x>a</SCRIPT >b", "b"],
-  ["<img src=x onerror=alert(1)>", "<img>"],
+  ["<img src=x onerror=alert(1)>", ""],
+  ["<a href=\"https://x.org/\"><img src=x alt=\"a<b\" onerror=alert(1)></a>", "<a href=\"https://x.org/\"><span>a&lt;b</span></a>"],
   ["<a href=\"javascript:alert(1)\" onclick='x()'>a</a>", "<a>a</a>"],
   ["<a href=\" java\nscript:alert(1)\">a</a>", "<a>a</a>"],
   ["<a href=\"&#106;avascript:alert(1)\">a</a>", "<a>a</a>"],

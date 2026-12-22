@@ -85,8 +85,7 @@ int drive(QGuiApplication &, QQmlApplicationEngine &engine, MailBackend &backend
         tapText("ada@example.test");
         shot("10-settings");
         tap("remove");
-        see("not");
-        see("get");
+        see("set up yet");
         check("nothing is kept", backend.call("state", {}).value("accounts").toList().isEmpty());
         return failures ? 1 : 0;
     }

@@ -207,14 +207,22 @@ public enum Html {
                     let src = (attributes.first { $0.0 == "src" }?.1 ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     let lower = src.lowercased()
                     if isTracker(src, attributes) { continue }
+                    var shown: String?
                     if lower.hasPrefix("cid:") {
-                        if let data = cid(String(src.dropFirst(4)).trimmingCharacters(in: CharacterSet(charactersIn: "<>"))) { put("src", data) }
+                        shown = cid(String(src.dropFirst(4)).trimmingCharacters(in: CharacterSet(charactersIn: "<>")))
                     } else if lower.hasPrefix("data:image/"), !lower.hasPrefix("data:image/svg") {
-                        put("src", src)
+                        shown = src
                     } else if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
                         // Asked for over https or not at all: over http the network would see what is being read.
-                        if remote { put("src", "https://" + src.dropFirst(lower.hasPrefix("https") ? 8 : 7)) } else { blocked += 1 }
+                        if remote { shown = "https://" + src.dropFirst(lower.hasPrefix("https") ? 8 : 7) } else { blocked += 1 }
                     }
+                    guard let shown else {
+                        // Its description stands in for a picture that isn't here, rather than a broken one.
+                        let alt = (attributes.first { $0.0 == "alt" }?.1 ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !alt.isEmpty { out += "<span>\(escape(alt))</span>" }
+                        continue
+                    }
+                    put("src", shown)
                 }
                 for (k, v) in attributes {
                     if k == "style" {

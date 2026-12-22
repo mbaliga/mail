@@ -20,6 +20,12 @@ ListView {
     model: rows
     ScrollBar.vertical: ScrollBar { }
 
+    // Someone at the top stays at the top when what is above the rows grows, as it does when something went wrong.
+    property bool atTop: true
+    onMovementEnded: atTop = contentY <= originY + 4
+    onMovementStarted: atTop = false
+    onOriginYChanged: if (atTop && !moving) contentY = originY
+
     function refresh() {
         if (!app) return
         var f = Object.assign({}, filter)
@@ -36,7 +42,8 @@ ListView {
         if (JSON.stringify(next) === JSON.stringify(rows)) return
         var y = contentY
         rows = next
-        if (rows.length > 0) contentY = Math.min(y, Math.max(originY, originY + contentHeight - height))
+        if (atTop) positionViewAtBeginning()
+        else if (rows.length > 0) contentY = Math.min(y, Math.max(originY, originY + contentHeight - height))
     }
     function more() {
         if (rows.length >= total) { reachedEnd(); return }

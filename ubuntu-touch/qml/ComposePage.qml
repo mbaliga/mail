@@ -18,6 +18,7 @@ Page {
 
     Component.onCompleted: {
         to.text = draft.to; cc.text = draft.cc; bcc.text = draft.bcc; subject.text = draft.subject; body.text = draft.text
+        to.cursorPosition = 0; cc.cursorPosition = 0; bcc.cursorPosition = 0; subject.cursorPosition = 0
         files = draft.files || []
         more = draft.cc !== "" || draft.bcc !== ""
         if (draft.to) { body.forceActiveFocus(); body.cursorPosition = 0 } else to.forceActiveFocus()
@@ -94,6 +95,7 @@ Page {
                 textFormat: TextEdit.PlainText
                 font.family: Theme.family
                 font.pixelSize: 17
+                color: Theme.sheetInk
                 selectByMouse: true
                 background: null
                 onCursorRectangleChanged: { var y = body.y + cursorRectangle.y; if (y + cursorRectangle.height > f.contentY + f.height) f.contentY = y + cursorRectangle.height - f.height; else if (activeFocus && y < f.contentY) f.contentY = y }

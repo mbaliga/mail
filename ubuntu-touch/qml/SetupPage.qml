@@ -137,12 +137,12 @@ Page {
                 width: parent.width
                 T { topPadding: 22; text: "INCOMING (IMAP)"; color: Theme.navy; font.pixelSize: 14; font.letterSpacing: 0.5 }
                 LineField { id: imapHost; objectName: "imapHost"; width: parent.width; placeholderText: "imap.example.com"; inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase }
-                Row { spacing: 16; LineField { id: imapPort; objectName: "imapPort"; width: 80; text: "993"; inputMethodHints: Qt.ImhDigitsOnly } SecurityChoice { id: imapTls; onChosen: imapPort.text = on ? "993" : "143" } }
+                Row { spacing: 16; LineField { id: imapPort; objectName: "imapPort"; width: 80; text: "993"; inputMethodHints: Qt.ImhDigitsOnly } SecurityChoice { anchors.verticalCenter: parent.verticalCenter; id: imapTls; onChosen: imapPort.text = on ? "993" : "143" } }
                 LineField { id: user; objectName: "username"; width: parent.width; placeholderText: "Username (usually your address)"; inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText }
                 T { topPadding: 22; text: "SENDING (SMTP)"; color: Theme.navy; font.pixelSize: 14; font.letterSpacing: 0.5 }
                 LineField { id: smtpHost; objectName: "smtpHost"; width: parent.width; placeholderText: "smtp.example.com"; inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase }
                 T { visible: smtpHost.text.trim() === ""; topPadding: 6; width: parent.width; wrapMode: Text.Wrap; font.pixelSize: 13; color: Theme.sheetInkDim; text: "Without a sending server this account can only read mail." }
-                Row { spacing: 16; LineField { id: smtpPort; objectName: "smtpPort"; width: 80; text: "465"; inputMethodHints: Qt.ImhDigitsOnly } SecurityChoice { id: smtpTls; onChosen: smtpPort.text = on ? "465" : "587" } }
+                Row { spacing: 16; LineField { id: smtpPort; objectName: "smtpPort"; width: 80; text: "465"; inputMethodHints: Qt.ImhDigitsOnly } SecurityChoice { anchors.verticalCenter: parent.verticalCenter; id: smtpTls; onChosen: smtpPort.text = on ? "465" : "587" } }
             }
             T { objectName: "error"; visible: page.error !== ""; width: parent.width; topPadding: 14; wrapMode: Text.Wrap; font.pixelSize: 15; color: Theme.danger; text: page.error; onVisibleChanged: if (visible) toEnd.restart() }
             Timer { id: toEnd; interval: 60; onTriggered: scroll.contentY = Math.max(0, scroll.contentHeight - scroll.height) }

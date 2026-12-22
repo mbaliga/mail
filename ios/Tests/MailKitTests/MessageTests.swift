@@ -39,7 +39,7 @@ final class MessageTests: XCTestCase {
         let mail = "<img src=\"http://shop.example/hat.jpg\" width=300 alt=Hat><img src=\"https://t.example/open.gif?u=1\" width=1 height=1><img src=\"cid:logo@x\"><img src=\"data:image/png;base64,AA==\">"
         let shut = Html.sanitize(mail, remote: false) { $0 == "logo@x" ? "data:image/png;base64,QUI=" : nil }
         XCTAssertEqual(shut.blocked, 1)
-        XCTAssertTrue(!shut.html.contains("http") && shut.html.contains("base64,QUI=") && shut.html.contains("alt=\"Hat\""), shut.html)
+        XCTAssertTrue(!shut.html.contains("http") && shut.html.contains("base64,QUI=") && shut.html.contains("<span>Hat</span>"), shut.html)
         let open = Html.sanitize(mail, remote: true)
         XCTAssertEqual(open.blocked, 0)
         XCTAssertTrue(open.html.contains("src=\"https://shop.example/hat.jpg\"") && !open.html.contains("t.example"), open.html)

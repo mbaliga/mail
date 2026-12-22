@@ -251,20 +251,28 @@ pub fn sanitize(html: &str, remote: bool, cid: &dyn Fn(&str) -> Option<String>) 
                     if is_tracker(&src, &attrs) {
                         continue;
                     }
+                    let mut shown = None;
                     if let Some(id) = lower.strip_prefix("cid:").map(|_| src[4..].trim_matches(|c| c == '<' || c == '>').to_string()) {
-                        if let Some(data) = cid(&id) {
-                            put("src", &data);
-                        }
+                        shown = cid(&id);
                     } else if lower.starts_with("data:image/") && !lower.starts_with("data:image/svg") {
-                        put("src", &src);
+                        shown = Some(src.clone());
                     } else if lower.starts_with("https://") || lower.starts_with("http://") {
                         if remote {
                             // Asked for over https or not at all: over http the network would see what is being read.
-                            put("src", &format!("https://{}", src.split_once("://").unwrap().1));
+                            shown = Some(format!("https://{}", src.split_once("://").unwrap().1));
                         } else {
                             blocked += 1;
                         }
                     }
+                    let Some(shown) = shown else {
+                        // Its description stands in for a picture that isn't here, rather than a broken one.
+                        let alt = attrs.iter().find(|(k, _)| k == "alt").map(|(_, v)| v.trim()).unwrap_or_default();
+                        if !alt.is_empty() {
+                            out += &format!("<span>{}</span>", escape(alt));
+                        }
+                        continue;
+                    };
+                    put("src", &shown);
                 }
                 for (k, v) in &attrs {
                     if k == "style" {
