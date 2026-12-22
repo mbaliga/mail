@@ -51,7 +51,8 @@ def nodes():
             xml = sh("cat /sdcard/ui.xml")
             (OUT / "last-ui.xml").write_text(xml)
             try:
-                return list(ET.fromstring(xml).iter("node"))
+                nodes.last = list(ET.fromstring(xml).iter("node"))
+                return nodes.last
             except ET.ParseError:
                 pass
         time.sleep(1)
@@ -99,21 +100,50 @@ def tap(n):
     time.sleep(0.6)
 
 
-def find(match, what, tries=10, step=0.25):
-    """The node, scrolled into the page if it is not there yet (clear of the pinned footer)."""
-    w, h = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+def box(n):
+    return tuple(map(int, re.findall(r"\d+", n.get("bounds"))))
+
+
+def viewport(ns):
+    """The page's scrolling area: what a keyboard or a footer leaves of it, not the whole screen."""
+    areas = [box(n) for n in ns if n.get("scrollable") == "true"]
+    return max(areas, key=lambda b: b[3] - b[1], default=(0, 0, 1080, 2400))
+
+
+def scroll(ns, share):
+    """Move the page by a share of its height; positive goes on, negative goes back."""
+    x1, y1, x2, y2 = viewport(ns)
+    mid, half = (y1 + y2) // 2, int((y2 - y1) * abs(share) / 2)
+    a, b = (mid + half, mid - half) if share > 0 else (mid - half, mid + half)
+    sh(f"input swipe {x1 + 40} {a} {x1 + 40} {b} 400")
+    time.sleep(0.8)
+
+
+def find(match, what, tries=12, share=0.4):
+    """The nodes that match and are wholly inside the scrolling area, scrolling on until there is one."""
     for _ in range(tries):
-        hit = [n for n in nodes() if match(n) and centre(n)[2] > 20 and centre(n)[1] < h * 0.80]
+        ns = nodes()
+        _, top, _, bottom = viewport(ns)
+        hit = [n for n in ns if match(n) and box(n)[1] >= top and box(n)[3] <= bottom and box(n)[3] - box(n)[1] > 20]
         if hit:
             return hit
-        sh(f"input swipe {w // 2} {int(h * 0.70)} {w // 2} {int(h * (0.70 - step))} 400")
-        time.sleep(0.8)
+        scroll(ns, share)
     fail(f"not found: {what}")
 
 
+def is_field(desc):
+    def match(n):
+        if not n.get("class", "").endswith("EditText"):
+            return False
+        x1, y1, x2, y2 = box(n)
+        # A short field's name can be a node of its own, lying on top of it.
+        named = [box(m) for m in nodes.last if desc in (m.get("content-desc") or "") and not m.get("class", "").endswith("EditText")]
+        return desc in label(n) or any(x1 <= a and y1 <= b and c <= x2 and d <= y2 for a, b, c, d in named)
+    return match
+
+
 def field(desc, text, index=0, clear=False):
-    n = find(lambda n: n.get("class", "").endswith("EditText") and desc in label(n), f"field {desc}")[index]
-    tap(n)
+    tap(find(is_field(desc), f"field {desc}")[index])
     if clear:
         sh("input keyevent KEYCODE_MOVE_END" + " KEYCODE_DEL" * 40)
     sh("input text '" + text.replace(" ", "%s") + "'")
@@ -153,8 +183,6 @@ def deliver():
 for s in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
     sh(f"settings put global {s} 0")
 sh("settings put secure show_ime_with_hard_keyboard 0")
-for ime in sh("ime list -s", check=False).split():
-    sh(f"ime disable {ime}", check=False)
 print("Screen:", " ".join(sh("wm size").split()), " ".join(sh("wm density").split()))
 sh(f"pm grant {APP} android.permission.POST_NOTIFICATIONS")
 sh("logcat -c", check=False)
@@ -186,12 +214,8 @@ field("imap.example.com", "10.0.2.2")
 field("Port", "10143", clear=True)
 button("None")
 shot("servers")
-layout()
-for _ in range(3):  # to the end of the page, where the last Port and None are the sending server's
-    sh("input swipe 60 1500 60 600 500")
-    time.sleep(0.5)
-print("   after scrolling:")
-layout()
+for _ in range(4):  # to the end of the page, where the last Port and None are the sending server's
+    scroll(nodes(), 0.7)
 field("smtp.example.com", "10.0.2.2")
 field("Port", "10025", index=-1, clear=True)
 button("None", index=-1)
@@ -200,8 +224,8 @@ wait("didn't accept that sign-in", 90)
 shot("refused")
 
 print("4. the right one signs in and mail arrives")
-for _ in range(6):
-    sh("input swipe 500 700 500 1700 300")
+for _ in range(5):
+    scroll(nodes(), -0.7)
 field("Password", PASSWORD, clear=True)
 press("Sign in")
 wait("new mail", 120)
@@ -220,8 +244,8 @@ wait("From the phone")
 shot("compose")
 press("Send")
 end = time.time() + 150
-box = SERVER / "mail/ada/Maildir"
-while not any(SENT_BODY in p.read_text(errors="replace") for d in ("new", "cur") for p in (box / d).glob("*") if p.is_file()):
+maildir = SERVER / "mail/ada/Maildir"
+while not any(SENT_BODY in p.read_text(errors="replace") for d in ("new", "cur") for p in (maildir / d).glob("*") if p.is_file()):
     if time.time() > end:
         fail("the message never reached the server")
     time.sleep(2)
@@ -233,7 +257,7 @@ wait("new mail", 90)
 tap_label("Settings")
 wait("ada@example.test")
 shot("settings")
-tap(find(lambda n: n.get("text", "") == "Privacy policy", "Privacy policy", tries=60, step=0.5)[0])
+tap(find(lambda n: n.get("text", "") == "Privacy policy", "Privacy policy", tries=60, share=0.7)[0])
 wait("The short version")
 shot("privacy")
 
