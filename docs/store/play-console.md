@@ -58,7 +58,7 @@ sentence was checked against source; the ones that still need a phone are in the
 | Unencrypted connections are refused outside the person's own network: mail sockets, HTTP, images in mail. "None" in the manual form works only for a private address | `LocalNetwork.kt`, `Transport.kt`, `Body.kt` |
 | The never-to-the-cloud list (finance, security, codes, chosen accounts) applies to every AI task that uses mail | `MailAi.kt`, `PrivacyTest.kt` |
 | Removing an account deletes its mail, drafts, outbox, reminders, password and the people known only from it | `MailStore.deleteAccount`, `AccountLifecycleTest.kt` |
-| A rule that forwards or auto-replies sends without a tap, after it was saved and confirmed once | `RuleEngine.kt`, `AppGraph.kt` |
+| A rule that forwards or auto-replies sends without a tap once it is saved. Forwarding also asks for one confirmation of the address first | `RuleEngine.kt`, `AppGraph.kt` |
 | Notifications show one-time codes in the title; the phone's lock-screen setting decides whether they are visible there | `Notifications.kt` |
 | The mail database has no encryption of its own beyond Android's; only passwords, tokens and keys go through the Keystore | `KeystoreSecrets.kt` |
 | Crash reports stay on the phone unless shared. The stack trace also goes to the system log | `shared-libraries/crash-recovery` |
@@ -239,7 +239,7 @@ or cut the sentence.
 | Mail over IMAP | Add the test mailbox; sync; read; send; archive and see it on the server | [ ] |
 | POP3 | Add a POP3 mailbox and fetch | [ ] |
 | JMAP | Add a Fastmail account with an API token | [ ] |
-| Yahoo and iCloud app-password steps | Setup screen shows the steps and the account connects | [ ] |
+| Gmail, Yahoo and iCloud app-password steps | Setup screen shows the steps and the account connects | [ ] |
 | Home sentence, tabs and one-line summaries | Home shows count, the two controls, tabs and summaries | [ ] |
 | Read aloud | Tap the ear button; speech plays | [ ] |
 | Long-press, drag range, select all matching, selection rules, invert | Each on a large mailbox | [ ] |
@@ -267,7 +267,7 @@ or cut the sentence.
 | Keystore: secrets survive a restart, never plaintext | Reboot, sync; inspect `shared_prefs/sealed.xml` on a debuggable build | [ ] |
 | Backup and device transfer exclusion | `adb shell bmgr`, or a device transfer | [ ] |
 | Instant mail | Foreground service holds a connection; mail arrives within seconds; Android 15 cap | [ ] |
-| Not in the listing; do not add without a row | Gmail or Outlook sign-in, tablet two-pane, "12,000 messages in one go" | n/a |
+| Not in the listing; do not add without a row | Google or Microsoft sign-in, tablet two-pane, "12,000 messages in one go" | n/a |
 
 ## Pre-submit checklist
 
