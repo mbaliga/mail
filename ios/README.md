@@ -44,7 +44,8 @@ xcodegen generate          # macOS
 xcodebuild test -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 `MAIL_DOVECOT=<dir>` after `scripts/dovecot-test-server.sh start <dir>` runs MailKit against a real server.
-`.github/workflows/ios.yml` does all of it, and drives the app on a simulated iPhone and iPad.
+`.github/workflows/ios.yml` does all of it: MailKit on Linux, then again on a simulated iPhone over TLS with the app's own
+connector, then the app itself driven on a simulated iPhone and iPad.
 
 ## To put it on the App Store
 1. An Apple Developer Program membership.

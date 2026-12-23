@@ -75,7 +75,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
-            cmake g++ qtbase5-dev qtdeclarative5-dev libqt5svg5-dev libsqlite3-dev xvfb imagemagick \
+            cmake g++ qtbase5-dev qtdeclarative5-dev libqt5svg5-dev libsqlite3-dev xvfb \
             qml-module-qtquick2 qml-module-qtquick-controls2 qml-module-qtquick-templates2 \
             qml-module-qtquick-window2 qml-module-qtqml qml-module-qtwebengine libgl1 libegl1 libgl1-mesa-dri \
             dovecot-core dovecot-imapd dovecot-pop3d dovecot-sieve dovecot-managesieved python3-aiosmtpd
@@ -101,13 +101,6 @@ jobs:
           ! grep -E 'correct horse|meet on|Thank you' /tmp/part1.log | grep -v '^PASS'
           sudo scripts/dovecot-test-server.sh stop /tmp/ygm-mail
           MAIL_TEST_PART=2 xvfb-run -a -s "-screen 0 1280x1024x24" build/youvegotmail
-      - name: What it looked like
-        if: always() && github.event_name == 'pull_request'
-        run: |
-          for p in $(ls pictures/*.png); do
-            convert "$p" -resize 400x -quality 72 -background white -alpha remove /tmp/p.jpg
-            echo "PICTURE $(basename "$p" .png)"; base64 -w0 /tmp/p.jpg; echo
-          done
 
   click:
     name: click (${{ matrix.arch }}, ${{ matrix.framework }}, unsigned)
