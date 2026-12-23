@@ -83,6 +83,7 @@ import dev.aarso.mail.model.SecretRef
 import dev.aarso.mail.model.Security
 import dev.aarso.mail.model.ServerEndpoint
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
@@ -413,6 +414,23 @@ class ScreensTest {
 
     @Test fun settingsSearchSection() = show("settings-search", waitFor = "Up to date") {
         androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().background(Color.White).padding(24.dp)) { dev.aarso.mail.app.ui.settings.SearchSettings() }
+    }
+
+    /** The page closes the moment Send is pressed. What it still has to write must not close with it. */
+    @Test fun aMessageOutlivesThePageItWasWrittenOn() {
+        val account = runBlocking { graph.store.accounts().first() }
+        val draft = runBlocking { graph.store.saveDraft(Drafts.new(account, to = listOf(EmailAddress("priya@example.com", "Priya Raman"))).copy(subject = "Keys", textBody = "Under the mat")) }
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        show("compose-send", waitFor = "Under the mat") { if (open.value) ComposeScreen(draft) { open.value = false } }
+        // Other mail is being written meanwhile, so the page is gone before its turn comes.
+        repeat(400) { n -> graph.scope.launch { graph.store.putSetting("busy", "$n") } }
+        rule.onNodeWithText("Send").performClick()
+        rule.waitUntil(10_000) { !open.value }
+        rule.waitForIdle()
+        fun waiting() = runBlocking { graph.store.outbox().map { it.draft.subject } }
+        rule.waitUntil(20_000) { waiting().isNotEmpty() }
+        assertEquals(listOf("Keys"), waiting())
+        rule.waitUntil(20_000) { runBlocking { graph.store.drafts().isEmpty() } }
     }
 
     @Test fun scheduledRulesGetAPeriodicJobThatFollowsThem() {
