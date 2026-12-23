@@ -62,9 +62,9 @@ jobs:
         run: tail -60 /tmp/ygm-mail/dovecot.log /tmp/ygm-mail/smtp.log || true
 
   ios-macos:
-    # The same macOS and Xcode as macos-latest, on Intel: jobs waited half an hour for an Arm one and then never got it.
-    runs-on: macos-26-intel
-    timeout-minutes: 100
+    # Arm: an Intel runner has no ready-built Dovecot to install and is too slow to start a simulator.
+    runs-on: macos-latest
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -98,7 +98,8 @@ jobs:
           IPHONE=$(pick 'iPhone'); IPAD=$(pick 'iPad'); test -n "$IPHONE" -a -n "$IPAD"
           echo "IPHONE=$IPHONE" >> "$GITHUB_ENV"; echo "IPAD=$IPAD" >> "$GITHUB_ENV"
           xcrun simctl list devices | grep -E "$IPHONE|$IPAD"
-          xcrun simctl boot "$IPHONE"; xcrun simctl boot "$IPAD"
+          # It starts while the app is built.
+          xcrun simctl boot "$IPHONE" || true
 
       # Ad-hoc signed (identity "-", no team or profile): a fully unsigned app has no application-identifier
       # entitlement, so the Keychain refuses every call with errSecMissingEntitlement (-34018).
@@ -112,7 +113,7 @@ jobs:
             CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO 2>&1 | tee /tmp/build.log | grep -E "error:|warning: .*App/|BUILD" | sort -u || { tail -40 /tmp/build.log; exit 1; }
 
       # Asked even after a failed build: the two have nothing to do with each other.
-      - name: Start a real mail server, which both devices trust as they would a provider's
+      - name: Start a real mail server, which the iPhone trusts as it would a provider's
         if: ${{ !cancelled() }}
         run: |
           HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install dovecot 2>&1 | tail -3
@@ -123,12 +124,11 @@ jobs:
           c = imaplib.IMAP4_SSL("localhost", 10993, ssl_context=ssl.create_default_context(cafile="/tmp/ygm-mail/tls/ca.pem"), timeout=20)
           print(c.login("ada@example.test", "correct horse"), c.select(), c.list())
           PY
-          for d in $IPHONE $IPAD; do
-            xcrun simctl bootstatus "$d" > /dev/null
-            xcrun simctl keychain "$d" add-root-cert /tmp/ygm-mail/tls/ca.pem
-            # The tests type: no hardware keyboard, no "slide to type" welcome.
-            xcrun simctl spawn "$d" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
-          done
+          test -n "$IPHONE"
+          xcrun simctl bootstatus "$IPHONE" -b > /dev/null
+          xcrun simctl keychain "$IPHONE" add-root-cert /tmp/ygm-mail/tls/ca.pem
+          # The tests type: no "slide to type" welcome.
+          xcrun simctl spawn "$IPHONE" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
 
       - name: MailKit tests, over TLS and STARTTLS with the app's own connector
         working-directory: ios
@@ -154,6 +154,10 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
+          xcrun simctl shutdown "$IPHONE"
+          xcrun simctl bootstatus "$IPAD" -b > /dev/null
+          xcrun simctl keychain "$IPAD" add-root-cert /tmp/ygm-mail/tls/ca.pem
+          xcrun simctl spawn "$IPAD" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
           TEST_RUNNER_SHOTS=/tmp/shots xcodebuild test-without-building \
             -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPAD" -derivedDataPath build/DerivedData \
             -only-testing:YouveGotMailUITests 2>&1 | tee /tmp/ui.log | grep -E "error:|passed|failed|Test Suite|never came" || { tail -60 /tmp/ui.log; exit 1; }
