@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.aarso.mail.app.ui.Tab
+import dev.aarso.mail.app.ui.theme.Palette
 import dev.aarso.mail.app.ui.theme.Type
 
 /** A tab leaning to the right, like a file-folder index: the top edge is shorter than the bottom. */
