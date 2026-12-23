@@ -139,7 +139,7 @@ struct Screen<Leading: View, Actions: View, Content: View>: View {
 
 /// Something at each end and the title in the middle of the bar, whatever the ends weigh.
 private struct CentredBar: Layout {
-    func sizeThatFits(_ p: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal p: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         CGSize(width: p.width ?? 320, height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0)
     }
     func placeSubviews(in r: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

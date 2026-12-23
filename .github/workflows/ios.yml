@@ -122,7 +122,7 @@ jobs:
           python3 - <<'PY'
           import imaplib, ssl
           c = imaplib.IMAP4_SSL("localhost", 10993, ssl_context=ssl.create_default_context(cafile="/tmp/ygm-mail/tls/ca.pem"), timeout=20)
-          print(c.login("ada@example.test", "correct horse"), c.select(), c.list())
+          print(c.login("ada@example.test", "correct horse"), c.select(), c.list(), c.logout())
           PY
           test -n "$IPHONE"
           xcrun simctl bootstatus "$IPHONE" -b > /dev/null
@@ -173,7 +173,7 @@ jobs:
 
       - name: What the mail server had to say
         if: failure()
-        run: sudo tail -40 /tmp/ygm-mail/dovecot.log /tmp/ygm-mail/smtp.log || true
+        run: sudo tail -40 /tmp/ygm-mail/dovecot.log /tmp/ygm-mail/smtp.log /tmp/ygm-mail/front.log || true
 
       - name: Zip the unsigned simulator .app
         if: startsWith(github.ref, 'refs/tags/ios-v')

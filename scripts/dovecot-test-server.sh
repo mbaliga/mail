@@ -13,7 +13,7 @@ set -euo pipefail
 cmd="${1:?start|stop}"; dir="${2:?directory}"
 if [ "$cmd" = stop ]; then
   doveadm -c "$dir/dovecot.conf" stop || true
-  [ -f "$dir/smtp.pid" ] && kill "$(cat "$dir/smtp.pid")" || true
+  for p in smtp front; do [ -f "$dir/$p.pid" ] && kill "$(cat "$dir/$p.pid")" || true; done
   exit 0
 fi
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -36,7 +36,8 @@ chown -R "$owner" "$dir/mail"
 chmod 755 "$dir" "$dir/tls"; chmod 644 "$dir/users" "$dir/tls/cert.pem" "$dir/tls/ca.pem"
 
 if [[ "$(dovecot --version)" == 2.4* ]]; then
-# Dovecot 2.4, as Homebrew has it, for the Apple checks: the same mailbox over IMAP alone, in its newer language.
+# Dovecot 2.4, as Homebrew has it, for the Apple checks: the same mailbox over IMAP alone, in its newer language,
+# with imap-tls-front.py doing the encrypting.
 cat > "$dir/dovecot.conf" <<EOF
 dovecot_config_version = 2.4.0
 dovecot_storage_version = 2.4.0
@@ -49,9 +50,8 @@ default_internal_user = $owner
 default_internal_group = $group
 # macOS refuses a limit below what a process has already mapped, and that is more than Dovecot's usual one.
 default_vsz_limit = unlimited
-ssl = yes
-ssl_server_cert_file = $dir/tls/cert.pem
-ssl_server_key_file = $dir/tls/key.pem
+ssl = no
+auth_allow_cleartext = yes
 auth_mechanisms = plain login
 first_valid_uid = 1
 mail_driver = maildir
@@ -68,10 +68,10 @@ userdb static {
 }
 service imap-login {
   inet_listener imap {
-    port = 10143
+    port = 10144
   }
   inet_listener imaps {
-    port = 10993
+    port = 0
   }
 }
 namespace inbox {
@@ -98,6 +98,8 @@ namespace inbox {
   }
 }
 EOF
+nohup python3 "$here/imap-tls-front.py" "$dir" > "$dir/front.log" 2>&1 &
+echo $! > "$dir/front.pid"
 else
 cat > "$dir/dovecot.conf" <<EOF
 protocols = imap pop3 sieve
@@ -176,5 +178,5 @@ dovecot -c "$dir/dovecot.conf"
 MAIL_DOVECOT_LISTEN="${MAIL_DOVECOT_LISTEN:-127.0.0.1}" nohup python3 "$here/smtp-test-server.py" "$dir" > "$dir/smtp.log" 2>&1 &
 echo $! > "$dir/smtp.pid"
 up() { (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
-for _ in $(seq 1 100); do up 10143 && up 10587 && up 10465 && exit 0; sleep 0.1; done
-echo "The test mail server did not start:" >&2; cat "$dir/dovecot.log" "$dir/smtp.log" >&2; exit 1
+for _ in $(seq 1 100); do up 10143 && up 10993 && up 10587 && up 10465 && exit 0; sleep 0.1; done
+echo "The test mail server did not start:" >&2; cat "$dir"/*.log >&2; exit 1
