@@ -15,6 +15,8 @@ import dev.aarso.mail.smtp.SmtpException
 import dev.aarso.mail.store.MailStore
 import dev.aarso.mail.store.OutboxItem
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 
 /** Reads a draft attachment's bytes (a content:// URI on Android, a file in tests). */
@@ -38,12 +40,16 @@ class Outbox(
     private val loader: AttachmentLoader,
     private val clock: Clock = Clock.SYSTEM,
 ) {
+    private val oneRun = Mutex()
+
     /** Queue [draft]; it goes out at its own sendAt, or after [undoSeconds] — whichever is later. */
     suspend fun queue(draft: Draft, undoSeconds: Int): Long {
         val now = clock.now()
         val at = maxOf(draft.sendAt, now + undoSeconds * 1000L)
+        // Into the outbox first: stopped in between, the message is there twice rather than nowhere.
+        val id = store.enqueueOutgoing(draft.copy(updatedAt = now), at, now)
         if (draft.id > 0) store.deleteDraft(draft.id)
-        return store.enqueueOutgoing(draft.copy(updatedAt = now), at, now)
+        return id
     }
 
     /** Take a queued message back (undo send, or edit a scheduled one). Null once it has gone. */
@@ -53,7 +59,8 @@ class Outbox(
         return store.saveDraft(item.draft.copy(id = 0, sendAt = 0, updatedAt = clock.now()))
     }
 
-    suspend fun sendDue(): SendResult {
+    /** Two runs never overlap: the second waits, then sees only what the first left. */
+    suspend fun sendDue(): SendResult = oneRun.withLock {
         var sent = 0
         val failed = ArrayList<Pair<OutboxItem, String>>()
         for (item in store.dueOutgoing(clock.now())) {
@@ -72,7 +79,7 @@ class Outbox(
                 retry(item, e)
             }
         }
-        return SendResult(sent, failed)
+        SendResult(sent, failed)
     }
 
     private suspend fun retry(item: OutboxItem, e: Exception) {

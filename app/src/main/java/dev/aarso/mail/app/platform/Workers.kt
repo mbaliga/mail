@@ -13,6 +13,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import dev.aarso.mail.app.MailApp
 import dev.aarso.mail.net.AuthenticationException
 import java.util.concurrent.TimeUnit
@@ -136,12 +138,14 @@ class FlushWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 }
 
 class OutboxWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result {
+    // Another message queued now replaces this run. One already on its way to the server is finished first:
+    // stopped halfway it would stay "sending" for good, sent or not.
+    override suspend fun doWork(): Result = withContext(NonCancellable) {
         val g = applicationContext.graph
         val result = g.outbox.sendDue()
         for ((item, error) in result.failed) g.notifier.notifySendFailed(item.draft.subject.ifBlank { "(no subject)" }, error)
         g.scheduleOutbox()
-        return Result.success()
+        Result.success()
     }
 }
 
