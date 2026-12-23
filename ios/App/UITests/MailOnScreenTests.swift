@@ -23,6 +23,14 @@ final class MailOnScreenTests: XCTestCase {
         XCTAssertTrue(e.waitForExistence(timeout: seconds), "\(e) never came", file: file, line: line)
         return e
     }
+    /// What was typed reaches the page a moment after the typing is done.
+    private func soon(_ so: () -> Bool) -> Bool {
+        for _ in 0..<20 {
+            if so() { return true }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        return so()
+    }
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) { wait(element(id), file: file, line: line).tap() }
     private func type(_ id: String, _ text: String, secret: Bool = false) {
         let f = wait(secret ? app.secureTextFields[id].firstMatch : app.textFields[id].firstMatch)
@@ -102,7 +110,7 @@ final class MailOnScreenTests: XCTestCase {
         // The cursor waits above what is being answered.
         if !app.keyboards.firstMatch.waitForExistence(timeout: 5) { text.tap() }
         text.typeText("Thursday it is. ")
-        XCTAssertTrue((text.value as? String ?? "").hasPrefix("Thursday it is. "), text.value as? String ?? "")
+        XCTAssertTrue(soon { (text.value as? String ?? "").hasPrefix("Thursday it is. ") }, text.value as? String ?? "")
         picture("6-reply")
         type("to", "ada@example.test")
         tap("primary")
@@ -129,7 +137,8 @@ final class MailOnScreenTests: XCTestCase {
         tap("search")
         type("words", "from:tomas")
         wait(row("Notes from Tuesday"))
-        XCTAssertFalse(row("Hello from the test server").exists && row("Hello from the test server").isHittable && UIDevice.current.userInterfaceIdiom == .phone)
+        // The list follows each letter, so what "f" alone found takes a moment to go.
+        XCTAssertTrue(soon { !(self.row("Hello from the test server").exists && self.row("Hello from the test server").isHittable && UIDevice.current.userInterfaceIdiom == .phone) })
         picture("9-search")
         tap("back")
         tap("settings")
