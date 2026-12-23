@@ -66,6 +66,8 @@ import dev.aarso.mail.app.ui.reader.ReaderScreen
 import dev.aarso.mail.app.ui.rules.RulesRoom
 import dev.aarso.mail.app.ui.settings.SettingsScreen
 import dev.aarso.mail.app.ui.theme.MailTheme
+import dev.aarso.mail.app.ui.theme.Palette
+import dev.aarso.mail.app.ui.theme.ThemeFile
 import dev.aarso.mail.model.Account
 import dev.aarso.mail.model.AuthKind
 import dev.aarso.mail.model.Category
@@ -130,6 +132,7 @@ class ScreensTest {
         // This test's background work ends with it; left running, its errors land in whichever test comes next.
         graph.scope.cancel()
         runCatching { graph.store.close() }
+        Palette.wear(null)
     }
 
     @Before
@@ -583,4 +586,52 @@ class ScreensTest {
     }
 
     @Test fun settings() = show("settings", waitFor = "ACCOUNTS") { SettingsScreen {} }
+
+    // ---- the same screens in a theme file's colours ----
+
+    /** Pond, as the theme maker at asystemofcells.dev saves it. */
+    private val pond = """
+        { "version": 1, "name": "Pond", "colors": {
+          "light": { "primary": "#2F6B4F", "secondary": "#4F7A8C", "tertiary": "#8A6D1F", "background": "#F5F8F4",
+                     "surface": "#FFFFFF", "surfaceVariant": "#E6EDE6", "onBackground": "#16201B", "onSurface": "#16201B" },
+          "dark":  { "primary": "#8FD9B0", "secondary": "#8FC1D6", "tertiary": "#E3C36B", "background": "#0A1210",
+                     "surface": "#111C18", "surfaceVariant": "#1C2A25", "onBackground": "#E6F2EB", "onSurface": "#E6F2EB" } } }
+    """.trimIndent()
+
+    private fun wearPond() = Palette.wear(ThemeFile.parseOrNull(pond))
+
+    @Test fun themedHome() { wearPond(); show("theme-home", waitFor = "REPLIES") { AppRoot(state) } }
+
+    @Test fun themedReader() { wearPond(); show("theme-reader", waitFor = "refund") { ReaderScreen(firstId, emptyList()) {} } }
+
+    @Test fun themedCompose() {
+        wearPond()
+        val a = runBlocking { graph.store.accounts().first() }
+        show("theme-compose", waitFor = "Subject") { ComposeScreen(Drafts.new(a, to = listOf(EmailAddress("priya@example.com", "Priya Raman")))) {} }
+    }
+
+    @Test fun themeSettings() {
+        graph.updateSettings { it.copy(themeJson = pond) }
+        wearPond()
+        show("theme-settings", waitFor = "Theme: Pond") {
+            Column(Modifier.background(Palette.Sheet).padding(24.dp)) { dev.aarso.mail.app.ui.settings.ThemeSettings() }
+        }
+        rule.onNodeWithText("Use the app's own").performClick()
+        rule.waitForIdle()
+        assertEquals("", graph.settings.value.themeJson)
+    }
+
+    @Test fun aThemeIsShownBeforeItIsUsed() {
+        var used: String? = null
+        val picked = dev.aarso.mail.app.ui.settings.PickedTheme.Theme(ThemeFile.parseOrNull(pond)!!, pond)
+        show("theme-preview", waitFor = "Pond") {
+            Column(Modifier.background(Palette.Sheet).padding(24.dp)) {
+                dev.aarso.mail.app.ui.settings.ThemePreview(picked, onUse = { used = it }, onClose = {})
+            }
+        }
+        assertEquals("nothing is used until it is asked for", null, used)
+        rule.onNodeWithText("Use it").performClick()
+        rule.waitForIdle()
+        assertEquals(pond, used)
+    }
 }

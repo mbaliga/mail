@@ -15,3 +15,4 @@ Gmail or iCloud app password ready, and a second address to write to.
 10. **Rule.** In Rules, make "from: (your second address), star it". The count of matching mail looks right, and the next message from there arrives starred.
 11. **On-device AI** (a phone with Gemini Nano, or after downloading Gemma in Settings, Intelligence). Open a long message and tap Translate or Dates & tasks: an answer appears with a filled disc beside it.
 12. **Restart and offline.** Restart the phone in flight mode and open the app: the mail is there, still signed in. Then remove the account in Settings: it asks first, and Home returns to the first-run screen.
+13. **Theme file.** Save one from `asystemofcells.dev/themes/maker` and choose it in Settings, Look. The whole file shows first; after "Use it" the bar and rooms take its dark half and the mail sheet its light half, at once and after a restart. "Use the app's own" undoes it. A photo is refused with a reason.

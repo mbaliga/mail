@@ -366,7 +366,7 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
                     }
                     if (auth != AuthKind.OAUTH2) {
                         if (auth == AuthKind.APP_PASSWORD || auth == AuthKind.API_TOKEN) preset?.appPasswordUrl?.let { url ->
-                            TextAction(if (auth == AuthKind.API_TOKEN) "Create a token" else "Create an app password", Palette.Window, { bridge.launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
+                            TextAction(if (auth == AuthKind.API_TOKEN) "Create a token" else "Create an app password", Palette.SheetLink, { bridge.launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
                         }
                         Spacer(Modifier.height(10.dp))
                         LineField(secret, { secret = it; error = null }, when (auth) { AuthKind.APP_PASSWORD -> "App password"; AuthKind.API_TOKEN -> "API token"; else -> "Password" },
@@ -403,7 +403,7 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
                 }
                 if (configs.size > 1) {
                     CenteredLabel("Other settings found")
-                    for (c in configs.filter { it != chosen }.take(3)) TextAction("${c.displayName} · ${c.protocol}", Palette.Window, { choose(c) })
+                    for (c in configs.filter { it != chosen }.take(3)) TextAction("${c.displayName} · ${c.protocol}", Palette.SheetLink, { choose(c) })
                 }
                 busy?.let { Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.Center) { ProvenanceMark(true, working = true) } }
             }

@@ -166,7 +166,7 @@ private fun StackPeek(layers: Int) {
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 0.dp).offset(y = (-(layers - depth) * 8).dp)
                     .fillMaxWidth(1f - 0.07f * depth).height(((depth) * 8 + 24).dp)
                     .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
-                    .background(Color.White.copy(alpha = 1f - 0.12f * depth)),
+                    .background(Palette.Sheet.copy(alpha = 1f - 0.12f * depth)),
             )
         }
     }
@@ -335,7 +335,7 @@ fun ReaderContent(h: MessageHeader, onDone: () -> Unit, onNavigate: (Int) -> Uni
                         if (summary == null) app.say("No model can summarise this right now")
                         summarising = false
                     }
-                }, leading = { HyIcon(HyIcons.sparkle, null, if (summary != null) androidx.compose.ui.graphics.Color.White else Palette.SheetInk, size = 14.dp) })
+                }, leading = { HyIcon(HyIcons.sparkle, null, if (summary != null) Palette.on(Palette.SheetInk) else Palette.SheetInk, size = 14.dp) })
                 if (!h.isBulk && !h.isAutomated) SheetChip("Quick replies", replies != null, {
                     if (replies == null) scope.launch {
                         working = "replies"
@@ -579,7 +579,7 @@ private fun ThreadCard(o: MessageHeader, bleed: androidx.compose.ui.unit.Dp) {
                 val p = measurable.measure(c.copy(minWidth = c.maxWidth + 2 * bleedPx, maxWidth = c.maxWidth + 2 * bleedPx))
                 layout(c.maxWidth, p.height - overlap) { p.place(-bleedPx, 0) }
             }
-            .shadow(5.dp, shape).background(Color.White, shape)
+            .shadow(5.dp, shape).background(Palette.Sheet, shape)
             .clickable { open = !open }
             .padding(start = bleed + 4.dp, end = bleed + 4.dp, top = 18.dp, bottom = 22.dp + 22.dp),
     ) {
@@ -606,7 +606,7 @@ private fun ThreadCard(o: MessageHeader, bleed: androidx.compose.ui.unit.Dp) {
             maxLines = if (open || quoted) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
         )
         if (hasQuoted) Text(
-            if (quoted) "Hide quoted text" else "See quoted text", style = Type.small.copy(color = Color(0xFF4B3FD9)),
+            if (quoted) "Hide quoted text" else "See quoted text", style = Type.small.copy(color = Palette.QuoteLink),
             modifier = Modifier.padding(top = 12.dp).clickable { quoted = !quoted; open = true },
         )
         if (open) TextAction("Open in its own tab", Palette.Navy, { app.open(Screen.Reader(o.id)) })

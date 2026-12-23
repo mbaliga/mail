@@ -22,7 +22,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.asystemofcells.crashrecovery.CrashRecovery
 import dev.aarso.mail.app.platform.PushService
@@ -33,8 +35,13 @@ import dev.aarso.mail.app.ui.LocalApp
 import dev.aarso.mail.app.ui.LocalBridge
 import dev.aarso.mail.app.ui.Screen
 import dev.aarso.mail.app.ui.theme.MailTheme
+import dev.aarso.mail.app.ui.theme.Palette
+import dev.aarso.mail.app.ui.theme.ThemeFile
+import dev.aarso.mail.app.ui.theme.luminance
 import dev.aarso.mail.model.DraftAttachment
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity(), ActivityBridge {
@@ -109,6 +116,13 @@ class MainActivity : ComponentActivity(), ActivityBridge {
         if (CrashRecovery.maybeShowRecovery(this, getString(R.string.app_name))) return
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT), navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
         state = AppState(graph, graph.scope)
+        // Runs at once for the stored theme, so the first frame already wears it.
+        lifecycleScope.launch {
+            graph.settings.map { it.themeJson }.distinctUntilChanged().collect { json ->
+                Palette.wear(ThemeFile.parseOrNull(json))
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = luminance(Palette.Field.toArgb()) > 0.18
+            }
+        }
         setContent {
             val bridge = remember { this@MainActivity as ActivityBridge }
             // The brand splash, once per cold start: the system splash hands over to it, then it fades out.

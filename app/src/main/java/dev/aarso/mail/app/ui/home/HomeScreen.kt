@@ -112,7 +112,7 @@ fun HomeScreen(modifier: Modifier = Modifier, onPlaces: () -> Unit = {}) {
             HeaderBar(
                 title = "", onBack = onPlaces,
                 actions = {
-                    IconAction(HyIcons.sparkle, if (suggestions > 0) "Assistant, $suggestions suggestions" else "Assistant", if (suggestions > 0 || working) Palette.Accounts else Palette.RoomInk, { assistantOpen = true })
+                    IconAction(HyIcons.sparkle, if (suggestions > 0) "Assistant, $suggestions suggestions" else "Assistant", if (suggestions > 0 || working) Palette.Busy else Palette.RoomInk, { assistantOpen = true })
                     IconAction(HyIcons.settings, "Settings", Palette.RoomInk, { app.open(Screen.Settings) })
                 },
             )
@@ -161,7 +161,7 @@ fun HomeScreen(modifier: Modifier = Modifier, onPlaces: () -> Unit = {}) {
                         }
                         var windowMenu by remember { mutableStateOf(false) }
                         Box {
-                            PhraseButton(settings.digestWindow.phrase, Palette.Window, style, { windowMenu = true })
+                            PhraseButton(settings.digestWindow.phrase, Palette.SheetLink, style, { windowMenu = true })
                             DropdownMenu(windowMenu, { windowMenu = false }) {
                                 for (w in DigestWindow.entries) {
                                     DropdownMenuItem(
@@ -178,7 +178,7 @@ fun HomeScreen(modifier: Modifier = Modifier, onPlaces: () -> Unit = {}) {
                 // ---- what the assistant found, when it has looked ----
                 if (suggestions > 0) {
                     Text(
-                        "Your assistant has ${countPhrase(suggestions, "suggestion")}", style = Type.body.copy(color = Palette.Window),
+                        "Your assistant has ${countPhrase(suggestions, "suggestion")}", style = Type.body.copy(color = Palette.SheetLink),
                         modifier = Modifier.padding(horizontal = m.gutter, vertical = 6.dp).clickable { assistantOpen = true },
                     )
                 }
@@ -188,8 +188,8 @@ fun HomeScreen(modifier: Modifier = Modifier, onPlaces: () -> Unit = {}) {
                     tabs = digest.tabs.map { TabItem(it.id, it.label, it.unread) },
                     selected = tab?.id,
                     onSelect = { tabId = it },
-                    active = androidx.compose.ui.graphics.Color(0xFF4A4A4A),
-                    idle = androidx.compose.ui.graphics.Color(0xFFE3E3E3),
+                    active = Palette.SheetTab,
+                    idle = Palette.SheetTabIdle,
                 )
                 Spacer(Modifier.height(10.dp))
                 MessageList(

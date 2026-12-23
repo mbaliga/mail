@@ -110,7 +110,7 @@ fun PlacesRoom(onOpen: (Screen) -> Unit) {
                     Modifier.padding(start = 12.dp).clickable { p?.let { onOpen(it.screen) } }.semantics { contentDescription = "Open ${item.label}" },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (p != null && p.unread > 0) Text("%,d".format(p.unread), style = Type.label.copy(color = Palette.Count))
+                    if (p != null && p.unread > 0) Text("%,d".format(p.unread), style = Type.label.copy(color = Palette.RoomCount))
                     Spacer(Modifier.width(8.dp))
                     HyIcon(HyIcons.arrowRight, null, Palette.RoomInk, size = 22.dp)
                 }
