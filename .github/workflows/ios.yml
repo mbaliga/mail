@@ -1,0 +1,267 @@
+name: iOS
+
+# You've got Mail for iPhone and iPad.
+#
+#   swift-core-linux  Swift 6.0 on Linux: MailKit without its Apple connector, against a real Dovecot.
+#   ios-macos         For the simulator: MailKit's tests again with the connector, over TLS and STARTTLS; the app's
+#                     unit tests; the app driven on an iPhone and an iPad against the same server. Unsigned.
+#   ios-release       Tags only, behind the `ios-release` environment (approval and secrets live there):
+#                     signed archive and .ipa. Nothing to do with signing is in the repo.
+#
+# macOS minutes cost a multiple of Linux minutes, so these run only for changes that can touch the iOS app, for
+# tags, and by hand.
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", "scripts/**", "mail-core/src/main/kotlin/dev/aarso/mail/discovery/**", ".github/workflows/ios.yml"]
+    tags: ["ios-v*"]
+  pull_request:
+    paths: ["ios/**", "scripts/**", "mail-core/src/main/kotlin/dev/aarso/mail/discovery/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  XCODEGEN_VERSION: "2.42.0"
+  # sha256 of xcodegen.zip for the version above (computed from the release download; re-check on bump).
+  XCODEGEN_SHA256: a760b4bf97460341316a2c00d8c87b2946c6c2729eb57e9a72abb3ef7bc0ef82
+
+jobs:
+  swift-core-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container: swift:6.0.3-noble
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: SQLite and a real mail server
+        run: |
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends libsqlite3-dev openssl dovecot-core dovecot-imapd dovecot-pop3d dovecot-sieve dovecot-managesieved python3 python3-aiosmtpd
+      - name: The provider table is the Android app's
+        run: python3 scripts/port-providers.py --check
+      - name: MailKit builds
+        working-directory: ios
+        run: swift build --build-tests
+      - name: Start the mail server
+        run: bash scripts/dovecot-test-server.sh start /tmp/ygm-mail
+      - name: MailKit tests, the engine against the mail server among them
+        working-directory: ios
+        shell: bash
+        run: |
+          set -o pipefail
+          MAIL_DOVECOT=/tmp/ygm-mail swift test 2>&1 | tee /tmp/tests.log
+          # Skipped would look green.
+          grep -q "testSendsReceivesReadsRepliesActsAndTheServerAgrees' passed" /tmp/tests.log
+      - name: What the mail server had to say
+        if: failure()
+        run: tail -60 /tmp/ygm-mail/dovecot.log /tmp/ygm-mail/smtp.log || true
+
+  ios-macos:
+    # Arm: an Intel runner has no ready-built Dovecot to install and is too slow to start a simulator.
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      # The image's own default Xcode: App Store Connect wants the newest SDK, not an old one.
+      - name: Versions
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen (pinned, checksum-verified)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate the Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: An iPhone and an iPad
+        run: |
+          pick() { xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          for rt in sorted((r for r in d if 'iOS' in r), key=lambda r:[int(x) for x in r.split('iOS-')[1].split('-')], reverse=True):
+              for dev in d[rt]:
+                  if dev['name'].startswith('$1'): print(dev['udid']); raise SystemExit
+          "; }
+          IPHONE=$(pick 'iPhone'); IPAD=$(pick 'iPad'); test -n "$IPHONE" -a -n "$IPAD"
+          echo "IPHONE=$IPHONE" >> "$GITHUB_ENV"; echo "IPAD=$IPAD" >> "$GITHUB_ENV"
+          xcrun simctl list devices | grep -E "$IPHONE|$IPAD"
+          # It starts while the app is built.
+          xcrun simctl boot "$IPHONE" || true
+
+      # Ad-hoc signed (identity "-", no team or profile): a fully unsigned app has no application-identifier
+      # entitlement, so the Keychain refuses every call with errSecMissingEntitlement (-34018).
+      - name: Build for the simulator
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPHONE" \
+            -derivedDataPath build/DerivedData -IDEBuildingContinueBuildingAfterErrors=YES \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO 2>&1 | tee /tmp/build.log | grep -E "error:|warning: .*App/|BUILD" | sort -u || { tail -40 /tmp/build.log; exit 1; }
+
+      # Asked even after a failed build: the two have nothing to do with each other.
+      - name: Start a real mail server, which the iPhone trusts as it would a provider's
+        if: ${{ !cancelled() }}
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install dovecot 2>&1 | tail -3
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install aiosmtpd==1.4.6
+          sudo env "PATH=$RUNNER_TEMP/venv/bin:$(brew --prefix dovecot)/sbin:$(brew --prefix dovecot)/bin:$(brew --prefix openssl@3)/bin:$PATH" bash scripts/dovecot-test-server.sh start /tmp/ygm-mail
+          python3 - <<'PY'
+          import imaplib, ssl
+          c = imaplib.IMAP4_SSL("localhost", 10993, ssl_context=ssl.create_default_context(cafile="/tmp/ygm-mail/tls/ca.pem"), timeout=20)
+          print(c.login("ada@example.test", "correct horse"), c.select(), c.list(), c.logout())
+          PY
+          test -n "$IPHONE"
+          xcrun simctl bootstatus "$IPHONE" -b > /dev/null
+          xcrun simctl keychain "$IPHONE" add-root-cert /tmp/ygm-mail/tls/ca.pem
+          # The tests type: no "slide to type" welcome.
+          xcrun simctl spawn "$IPHONE" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
+
+      - name: MailKit tests, over TLS and STARTTLS with the app's own connector
+        working-directory: ios
+        run: |
+          set -o pipefail
+          TEST_RUNNER_MAIL_DOVECOT=/tmp/ygm-mail xcodebuild test-without-building \
+            -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPHONE" -derivedDataPath build/DerivedData \
+            -only-testing:YouveGotMailKitTests 2>&1 | tee /tmp/kit.log | grep -E "error:|passed|failed|skipped|Test Suite" || { tail -60 /tmp/kit.log; exit 1; }
+          # Skipped would look green.
+          grep -Eq "testSignsInOverTlsAndStartTlsAndAWrongPasswordIsSaidToBeOne(\(\))?\]?' passed" /tmp/kit.log
+          grep -Eq "testSendsReceivesReadsRepliesActsAndTheServerAgrees(\(\))?\]?' passed" /tmp/kit.log
+
+      - name: The app on an iPhone, first run to a sent message
+        working-directory: ios
+        run: |
+          set -o pipefail
+          python3 ../scripts/seed-test-mail.py /tmp/ygm-mail
+          xcodebuild test-without-building \
+            -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPHONE" -derivedDataPath build/DerivedData \
+            -only-testing:YouveGotMailTests -only-testing:YouveGotMailUITests 2>&1 | tee /tmp/ui.log | grep -E "error:|passed|failed|Test Suite|never came" || { tail -60 /tmp/ui.log; exit 1; }
+      - name: And on an iPad
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcrun simctl shutdown "$IPHONE"
+          xcrun simctl bootstatus "$IPAD" -b > /dev/null
+          xcrun simctl keychain "$IPAD" add-root-cert /tmp/ygm-mail/tls/ca.pem
+          xcrun simctl spawn "$IPAD" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
+          xcodebuild test-without-building \
+            -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPAD" -derivedDataPath build/DerivedData \
+            -only-testing:YouveGotMailUITests 2>&1 | tee /tmp/ui.log | grep -E "error:|passed|failed|Test Suite|never came" || { tail -60 /tmp/ui.log; exit 1; }
+
+      - name: What the mail server had to say
+        if: failure()
+        run: sudo tail -40 /tmp/ygm-mail/dovecot.log /tmp/ygm-mail/smtp.log /tmp/ygm-mail/front.log || true
+
+      - name: Zip the unsigned simulator .app
+        if: startsWith(github.ref, 'refs/tags/ios-v')
+        working-directory: ios
+        run: |
+          APP=$(find build/DerivedData/Build/Products -name 'YouveGotMail.app' -maxdepth 3 | head -1)
+          test -d "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$RUNNER_TEMP/YouveGotMail-simulator-unsigned.zip"
+
+      - name: Upload (tags only; the zip is convenience, not the gate)
+        if: startsWith(github.ref, 'refs/tags/ios-v')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: YouveGotMail-simulator-unsigned
+          path: ${{ runner.temp }}/YouveGotMail-simulator-unsigned.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  ios-release:
+    if: startsWith(github.ref, 'refs/tags/ios-v')
+    needs: [swift-core-linux, ios-macos]
+    runs-on: macos-latest
+    timeout-minutes: 45
+    # Approval gate + secrets live on this GitHub environment, never in the repo:
+    #   IOS_CERT_P12_BASE64   Apple Distribution certificate (.p12), base64
+    #   IOS_CERT_PASSWORD     its password
+    #   IOS_PROFILE_BASE64    App Store provisioning profile for com.asoc.youvegotmail, base64
+    #   IOS_PROFILE_NAME      the profile's name
+    #   IOS_TEAM_ID           Apple Developer team id
+    environment: ios-release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Install XcodeGen (pinned, checksum-verified)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+          echo "${XCODEGEN_SHA256}  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Import signing material into a throwaway keychain
+        env:
+          CERT_P12: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KC="$RUNNER_TEMP/build.keychain-db"
+          KCPASS=$(uuidgen)
+          echo "$CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KCPASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCPASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KCPASS" "$KC"
+          security list-keychains -d user -s "$KC" login.keychain-db
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          echo "$PROFILE" | base64 --decode > "$HOME/Library/MobileDevice/Provisioning Profiles/ci.mobileprovision"
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+      - name: Archive
+        working-directory: ios
+        env:
+          TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          PROFILE_NAME: ${{ secrets.IOS_PROFILE_NAME }}
+        run: |
+          set -o pipefail
+          xcodegen generate
+          xcodebuild archive \
+            -project YouveGotMail.xcodeproj -scheme YouveGotMail \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/YouveGotMail.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME"
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>${TEAM_ID}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>provisioningProfiles</key><dict><key>com.asoc.youvegotmail</key><string>${PROFILE_NAME}</string></dict>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/YouveGotMail.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export"
+
+      - name: Upload the signed .ipa (tag build; upload to TestFlight is the owner's step)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: YouveGotMail-ios-signed
+          path: ${{ runner.temp }}/export/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove the keychain and profile
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/ci.mobileprovision"

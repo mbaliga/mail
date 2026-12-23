@@ -1,0 +1,15 @@
+{
+    "name": "youvegotmail.asoc",
+    "title": "You've got Mail",
+    "description": "Email for IMAP. Talks only to your mail server. No account with us, no analytics.",
+    "version": "@APP_VERSION@",
+    "maintainer": "A System of Cells <hello@asystemofcells.com>",
+    "framework": "@CLICK_FRAMEWORK@",
+    "architecture": "@CLICK_ARCH@",
+    "hooks": {
+        "youvegotmail": {
+            "apparmor": "youvegotmail.apparmor",
+            "desktop": "youvegotmail.desktop"
+        }
+    }
+}

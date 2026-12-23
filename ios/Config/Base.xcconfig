@@ -1,0 +1,13 @@
+// The one place the iOS identity lives. The bundle id is permanent once the app is on App Store Connect.
+PRODUCT_BUNDLE_IDENTIFIER = com.asoc.youvegotmail
+PRODUCT_NAME = YouveGotMail
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+SWIFT_VERSION = 5.0
+TARGETED_DEVICE_FAMILY = 1,2
+
+// Signing material never lives in the repo. CI builds unsigned (CODE_SIGNING_ALLOWED=NO); the
+// tag-only release job imports a certificate + profile from GitHub environment secrets.
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Manual

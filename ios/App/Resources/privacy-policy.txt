@@ -1,0 +1,45 @@
+Last updated: 22 December 2026
+
+You've got Mail for iPhone and iPad is an email app made by A System of Cells.
+
+THE SHORT VERSION
+
+A System of Cells receives nothing from the app. There is no server of ours that it talks to, no account with us, no advertising and no analytics. The app talks to your mail server and to nobody else, except as listed here.
+
+WHAT THE APP CONTACTS, AND WHAT IT SENDS
+
+Your mail servers (IMAP and SMTP), when mail is checked, when you act on mail, when you search the server and when you send. They receive your username and password, the commands that read and change your mail, and every message you send with its recipients and files.
+
+The senders of your mail, only if you tap Load on a message. Its pictures are then fetched from wherever the sender keeps them, which tells them your network address and that the message was opened. Pictures that look like tracking pixels are never fetched.
+
+Web pages, when you tap a link. Your browser opens them; the app never follows a link by itself.
+
+ENCRYPTION ON THE WAY
+
+Every connection to a mail server is encrypted with TLS, and the server's certificate and name are checked. The app has no way to connect without encryption.
+
+YOUR PASSWORD
+
+Your password is kept in the Keychain, on this device only. It is not synced to iCloud and it is not moved to another device with a backup. Use an app password where your provider offers one, so that you can revoke it by itself.
+
+YOUR MAIL ON THIS DEVICE
+
+Messages, drafts and unsent mail are kept in the app's own folder, so that you can read and search without a connection. Other apps cannot open that folder, and it is left out of iCloud and computer backups. iOS encrypts it while the device is locked, if the device has a passcode. A file you open from a message is put in the app's temporary folder, which is emptied when the app next starts.
+
+A code you copy from a message leaves the clipboard after two minutes and is not shared with your other devices.
+
+DELETING YOUR DATA
+
+Remove an account in Settings: its mail, drafts, unsent messages and password are deleted from the device. Nothing is deleted from your mail server. Deleting the app deletes its mail. iOS can keep a deleted app's Keychain items, so remove your accounts first; if you did not, the app deletes them when it is next installed and opened.
+
+To take back access you granted, revoke the app password at your provider. We hold no data of yours, so there is nothing for us to delete.
+
+CHILDREN
+
+You've got Mail is not directed at children, and we collect no personal information from anyone.
+
+CHANGES AND CONTACT
+
+If this policy changes, the date at the top changes and the new text comes with the app.
+
+Questions: youvegotmail@asystemofcells.com
