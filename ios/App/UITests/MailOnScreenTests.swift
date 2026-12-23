@@ -9,15 +9,13 @@ final class MailOnScreenTests: XCTestCase {
 
     override func setUp() async throws { continueAfterFailure = false }
 
-    /// Pictures go where the workflow asks for them (TEST_RUNNER_SHOTS), to be looked at by a person.
+    /// Kept with the test's results, to be looked at by a person.
     private func picture(_ name: String) {
         Thread.sleep(forTimeInterval: 0.8)
-        let shot = XCUIScreen.main.screenshot()
-        let kept = XCTAttachment(screenshot: shot)
+        let kept = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         kept.name = name
         kept.lifetime = .keepAlways
         add(kept)
-        if let dir = ProcessInfo.processInfo.environment["SHOTS"] { try? shot.pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")-\(name).png")) }
     }
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     @discardableResult

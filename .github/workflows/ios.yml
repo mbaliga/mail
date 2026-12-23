@@ -145,9 +145,8 @@ jobs:
         working-directory: ios
         run: |
           set -o pipefail
-          mkdir -p /tmp/shots
           python3 ../scripts/seed-test-mail.py /tmp/ygm-mail
-          TEST_RUNNER_SHOTS=/tmp/shots xcodebuild test-without-building \
+          xcodebuild test-without-building \
             -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPHONE" -derivedDataPath build/DerivedData \
             -only-testing:YouveGotMailTests -only-testing:YouveGotMailUITests 2>&1 | tee /tmp/ui.log | grep -E "error:|passed|failed|Test Suite|never came" || { tail -60 /tmp/ui.log; exit 1; }
       - name: And on an iPad
@@ -158,18 +157,9 @@ jobs:
           xcrun simctl bootstatus "$IPAD" -b > /dev/null
           xcrun simctl keychain "$IPAD" add-root-cert /tmp/ygm-mail/tls/ca.pem
           xcrun simctl spawn "$IPAD" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
-          TEST_RUNNER_SHOTS=/tmp/shots xcodebuild test-without-building \
+          xcodebuild test-without-building \
             -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPAD" -derivedDataPath build/DerivedData \
             -only-testing:YouveGotMailUITests 2>&1 | tee /tmp/ui.log | grep -E "error:|passed|failed|Test Suite|never came" || { tail -60 /tmp/ui.log; exit 1; }
-
-      # Temporary, on pull requests only: a small picture of each page in the log, to be looked at.
-      - name: Pictures
-        if: always() && github.event_name == 'pull_request'
-        run: |
-          for f in $(ls -tr /tmp/shots/*.png); do
-            sips -s format jpeg -s formatOptions 45 -Z 1000 "$f" --out /tmp/p.jpg > /dev/null
-            echo "PICTURE $(basename "$f" .png)"; base64 -i /tmp/p.jpg | tr -d '\n'; echo
-          done
 
       - name: What the mail server had to say
         if: failure()

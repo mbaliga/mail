@@ -86,7 +86,7 @@ private struct UndoBar: View {
             .padding(.horizontal, 20).padding(.vertical, 15)
             .background(Color.navy)
             .frame(maxWidth: 480)
-            .padding(.horizontal, Brand.gutter).padding(.bottom, 76)
+            .padding(.horizontal, Brand.gutter).padding(.bottom, 92)
             .transition(.opacity)
         }
     }
