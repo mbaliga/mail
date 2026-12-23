@@ -69,9 +69,7 @@ struct SetupPage: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 Foot(primary: busy ? "Checking" : !signingIn ? "Continue" : blocked ? "Go back" : "Sign in",
-                     secondary: busy ? "" : !signingIn ? "Privacy policy" : blocked || manual ? "" : "Server settings", ready: ready) {
-                    if !signingIn { next() } else if blocked { signingIn = false } else { Task { await signIn() } }
-                } other: {
+                     secondary: busy ? "" : !signingIn ? "Privacy policy" : blocked || manual ? "" : "Server settings", ready: ready, action: go) {
                     if signingIn { servers("") } else { model.path.append(.privacy) }
                 }
             }
@@ -134,6 +132,9 @@ struct SetupPage: View {
         }
     }
 
+    private func go() {
+        if !signingIn { next() } else if blocked { signingIn = false } else { Task { await signIn() } }
+    }
     /// Signing in again to an account that is here: the same servers, a new password.
     private func begin() {
         guard email.isEmpty, let a = model.accounts.first(where: { $0.id == again }) else { return }
@@ -171,7 +172,7 @@ struct SetupPage: View {
         defer { busy = false }
         func at(_ host: String, _ port: String, _ tls: Bool) -> Endpoint { Endpoint(host: host.trimmingCharacters(in: .whitespaces), port: Int(port) ?? 0, security: tls ? .sslTls : .startTls) }
         let imap = manual ? at(imapHost, imapPort, imapTls) : Endpoint(provider!.imap!)
-        let smtp = manual ? (smtpHost.trimmingCharacters(in: .whitespaces).isEmpty ? nil : at(smtpHost, smtpPort, smtpTls)) : provider?.smtp.map(Endpoint.init)
+        let smtp: Endpoint? = manual ? (smtpHost.trimmingCharacters(in: .whitespaces).isEmpty ? nil : at(smtpHost, smtpPort, smtpTls)) : provider?.smtp.map(Endpoint.init)
         do {
             try await model.signIn(NewAccount(email: email, name: name, provider: provider?.id ?? "custom", username: manual ? user : provider!.username(for: email), password: Providers.cleanSecret(secret, auth), imap: imap, smtp: smtp))
             secret = ""

@@ -129,7 +129,7 @@ private final class AppleStream: MailStream, @unchecked Sendable {
     deinit { connection.cancel() }
 
     func start(seconds: Double) async throws {
-        try await once(seconds: seconds, late: .unreachable(host: endpoint.host, port: endpoint.port, why: "it didn't answer in time")) { done in
+        try await once(seconds: seconds, late: .unreachable(host: endpoint.host, port: endpoint.port, why: "it didn't answer in time")) { (done: @escaping (Result<Void, Error>) -> Void) in
             self.connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready: done(.success(()))
@@ -148,7 +148,7 @@ private final class AppleStream: MailStream, @unchecked Sendable {
     }
 
     func read() async throws -> [UInt8] {
-        try await once(seconds: answerSeconds, late: .closed) { done in
+        try await once(seconds: answerSeconds, late: .closed) { (done: @escaping (Result<[UInt8], Error>) -> Void) in
             self.connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { data, _, _, _ in
                 if let data, !data.isEmpty { done(.success([UInt8](data))) } else { done(.failure(MailError.closed)) }
             }
@@ -156,7 +156,7 @@ private final class AppleStream: MailStream, @unchecked Sendable {
     }
 
     func write(_ bytes: [UInt8]) async throws {
-        try await once(seconds: answerSeconds, late: .closed) { done in
+        try await once(seconds: answerSeconds, late: .closed) { (done: @escaping (Result<Void, Error>) -> Void) in
             self.connection.send(content: Data(bytes), completion: .contentProcessed { e in
                 if e == nil { done(.success(())) } else { done(.failure(MailError.closed)) }
             })

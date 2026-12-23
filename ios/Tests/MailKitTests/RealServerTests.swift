@@ -2,8 +2,8 @@ import XCTest
 @testable import MailKit
 
 /// The whole engine against a real Dovecot and SMTP server instead of our own idea of one. Runs when MAIL_DOVECOT
-/// names the directory `scripts/dovecot-test-server.sh start` was given; CI fails if it did not run. On macOS it
-/// goes over TLS with the app's own connector, on Linux (no Network.framework) over the server's plain ports.
+/// names the directory `scripts/dovecot-test-server.sh start` was given; CI fails if it did not run. On Apple
+/// systems it goes over TLS with the app's own connector, on Linux (no Network.framework) over the server's plain ports.
 final class RealServerTests: XCTestCase {
     private let me = "ada@example.test"
     private let password = "correct horse"

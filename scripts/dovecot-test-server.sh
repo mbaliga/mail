@@ -47,6 +47,8 @@ listen = 127.0.0.1
 default_login_user = $owner
 default_internal_user = $owner
 default_internal_group = $group
+# macOS refuses a limit below what a process has already mapped, and that is more than Dovecot's usual one.
+default_vsz_limit = unlimited
 ssl = yes
 ssl_server_cert_file = $dir/tls/cert.pem
 ssl_server_key_file = $dir/tls/key.pem

@@ -59,6 +59,19 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.asoc.youvegotmail.tests
         PRODUCT_NAME: YouveGotMailTests
+  # MailKit's own tests (Package.swift has them for Linux), here with Apple's TLS under them.
+  YouveGotMailKitTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/MailKitTests]
+    dependencies:
+      - package: MailKit
+        product: MailKit
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.asoc.youvegotmail.kittests
+        PRODUCT_NAME: YouveGotMailKitTests
   # The app itself, driven on screen against the test mail server.
   YouveGotMailUITests:
     type: bundle.ui-testing
@@ -77,4 +90,4 @@ schemes:
       targets:
         YouveGotMail: all
     test:
-      targets: [YouveGotMailTests, YouveGotMailUITests]
+      targets: [YouveGotMailKitTests, YouveGotMailTests, YouveGotMailUITests]

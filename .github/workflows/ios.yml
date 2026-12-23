@@ -3,8 +3,8 @@ name: iOS
 # You've got Mail for iPhone and iPad.
 #
 #   swift-core-linux  Swift 6.0 on Linux: MailKit without its Apple connector, against a real Dovecot.
-#   ios-macos         MailKit again with the connector, over TLS and STARTTLS; then the app for the simulator, its
-#                     unit tests, and the app driven on an iPhone and an iPad against the same server. Unsigned.
+#   ios-macos         For the simulator: MailKit's tests again with the connector, over TLS and STARTTLS; the app's
+#                     unit tests; the app driven on an iPhone and an iPad against the same server. Unsigned.
 #   ios-release       Tags only, behind the `ios-release` environment (approval and secrets live there):
 #                     signed archive and .ipa. Nothing to do with signing is in the repo.
 #
@@ -73,24 +73,6 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Start a real mail server
-        run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install dovecot 2>&1 | tail -3
-          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install aiosmtpd==1.4.6
-          sudo env "PATH=$RUNNER_TEMP/venv/bin:$(brew --prefix dovecot)/sbin:$(brew --prefix dovecot)/bin:$(brew --prefix openssl@3)/bin:$PATH" bash scripts/dovecot-test-server.sh start /tmp/ygm-mail
-          python3 scripts/seed-test-mail.py /tmp/ygm-mail
-          # This runner now trusts the server's throwaway root, as it would a provider's.
-          sudo security authorizationdb write com.apple.trust-settings.admin allow
-          sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain /tmp/ygm-mail/tls/ca.pem
-
-      - name: MailKit tests, over TLS with the app's own connector
-        working-directory: ios
-        run: |
-          set -o pipefail
-          MAIL_DOVECOT=/tmp/ygm-mail swift test 2>&1 | tee /tmp/tests.log
-          # Skipped would look green.
-          grep -q "testSignsInOverTlsAndStartTlsAndAWrongPasswordIsSaidToBeOne\]' passed" /tmp/tests.log
-
       - name: Install XcodeGen (pinned, checksum-verified)
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" \
@@ -103,7 +85,7 @@ jobs:
         working-directory: ios
         run: xcodegen generate
 
-      - name: An iPhone and an iPad that trust the test server
+      - name: An iPhone and an iPad
         run: |
           pick() { xcrun simctl list devices available -j | python3 -c "
           import json,sys
@@ -114,13 +96,8 @@ jobs:
           "; }
           IPHONE=$(pick 'iPhone'); IPAD=$(pick 'iPad'); test -n "$IPHONE" -a -n "$IPAD"
           echo "IPHONE=$IPHONE" >> "$GITHUB_ENV"; echo "IPAD=$IPAD" >> "$GITHUB_ENV"
-          for d in $IPHONE $IPAD; do
-            xcrun simctl boot "$d"
-            xcrun simctl bootstatus "$d" > /dev/null
-            xcrun simctl keychain "$d" add-root-cert /tmp/ygm-mail/tls/ca.pem
-            # The tests type: no hardware keyboard, no "slide to type" welcome.
-            xcrun simctl spawn "$d" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
-          done
+          xcrun simctl list devices | grep -E "$IPHONE|$IPAD"
+          xcrun simctl boot "$IPHONE"; xcrun simctl boot "$IPAD"
 
       # Ad-hoc signed (identity "-", no team or profile): a fully unsigned app has no application-identifier
       # entitlement, so the Keychain refuses every call with errSecMissingEntitlement (-34018).
@@ -130,16 +107,48 @@ jobs:
           set -o pipefail
           xcodebuild build-for-testing \
             -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPHONE" \
-            -derivedDataPath build/DerivedData \
+            -derivedDataPath build/DerivedData -IDEBuildingContinueBuildingAfterErrors=YES \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=NO 2>&1 | tee /tmp/build.log | grep -E "error:|warning: .*App/|BUILD" | sort -u || { tail -40 /tmp/build.log; exit 1; }
+
+      # Asked even after a failed build: the two have nothing to do with each other.
+      - name: Start a real mail server, which both devices trust as they would a provider's
+        if: ${{ !cancelled() }}
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install dovecot 2>&1 | tail -3
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install aiosmtpd==1.4.6
+          sudo env "PATH=$RUNNER_TEMP/venv/bin:$(brew --prefix dovecot)/sbin:$(brew --prefix dovecot)/bin:$(brew --prefix openssl@3)/bin:$PATH" bash scripts/dovecot-test-server.sh start /tmp/ygm-mail
+          python3 - <<'PY'
+          import imaplib, ssl
+          c = imaplib.IMAP4_SSL("localhost", 10993, ssl_context=ssl.create_default_context(cafile="/tmp/ygm-mail/tls/ca.pem"), timeout=20)
+          print(c.login("ada@example.test", "correct horse"), c.select(), c.list())
+          PY
+          for d in $IPHONE $IPAD; do
+            xcrun simctl bootstatus "$d" > /dev/null
+            xcrun simctl keychain "$d" add-root-cert /tmp/ygm-mail/tls/ca.pem
+            # The tests type: no hardware keyboard, no "slide to type" welcome.
+            xcrun simctl spawn "$d" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
+          done
+
+      - name: MailKit tests, over TLS and STARTTLS with the app's own connector
+        working-directory: ios
+        run: |
+          set -o pipefail
+          TEST_RUNNER_MAIL_DOVECOT=/tmp/ygm-mail xcodebuild test-without-building \
+            -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPHONE" -derivedDataPath build/DerivedData \
+            -only-testing:YouveGotMailKitTests 2>&1 | tee /tmp/kit.log | grep -E "error:|passed|failed|skipped|Test Suite" || { tail -60 /tmp/kit.log; exit 1; }
+          # Skipped would look green.
+          grep -Eq "testSignsInOverTlsAndStartTlsAndAWrongPasswordIsSaidToBeOne(\(\))?\]?' passed" /tmp/kit.log
+          grep -Eq "testSendsReceivesReadsRepliesActsAndTheServerAgrees(\(\))?\]?' passed" /tmp/kit.log
 
       - name: The app on an iPhone, first run to a sent message
         working-directory: ios
         run: |
           set -o pipefail
           mkdir -p /tmp/shots
+          python3 ../scripts/seed-test-mail.py /tmp/ygm-mail
           TEST_RUNNER_SHOTS=/tmp/shots xcodebuild test-without-building \
-            -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPHONE" -derivedDataPath build/DerivedData 2>&1 | tee /tmp/ui.log | grep -E "error:|passed|failed|Test Suite|never came" || { tail -60 /tmp/ui.log; exit 1; }
+            -project YouveGotMail.xcodeproj -scheme YouveGotMail -destination "id=$IPHONE" -derivedDataPath build/DerivedData \
+            -only-testing:YouveGotMailTests -only-testing:YouveGotMailUITests 2>&1 | tee /tmp/ui.log | grep -E "error:|passed|failed|Test Suite|never came" || { tail -60 /tmp/ui.log; exit 1; }
       - name: And on an iPad
         working-directory: ios
         run: |
