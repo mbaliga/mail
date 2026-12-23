@@ -590,7 +590,7 @@ class ScreensTest {
         val a = runBlocking { graph.store.accounts().first() }
         val open = androidx.compose.runtime.mutableStateOf(true)
         val draft = Drafts.new(a, to = listOf(EmailAddress("priya@example.com", "Priya Raman"))).copy(subject = "Lease", textBody = "On my way")
-        show("compose-send", waitFor = "Subject") { if (open.value) ComposeScreen(draft) { open.value = false } }
+        show("compose-send", waitFor = "Send later") { if (open.value) ComposeScreen(draft) { open.value = false } }
         rule.onNodeWithText("Send").performClick()
         rule.waitUntil(10_000) { !open.value }
         rule.waitUntil(30_000) {
