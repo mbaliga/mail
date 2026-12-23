@@ -116,6 +116,9 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+            // ---- look ----
+            ThemeSettings()
+
             // ---- lists ----
             SectionLabel("Lists")
             ChoiceRow("Swipe right", SwipeAction.entries, s.swipeRight, { it.label }, { v -> g.updateSettings { it.copy(swipeRight = v) } })

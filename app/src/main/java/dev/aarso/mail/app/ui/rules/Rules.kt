@@ -150,7 +150,7 @@ fun RulesRoom(onOpen: (Screen) -> Unit) {
                     }
                     Switch(
                         checked = r.enabled, onCheckedChange = { on -> scope.launch { g.store.saveRule(r.copy(enabled = on)) } },
-                        colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Color.White, uncheckedTrackColor = Palette.RoomCard, uncheckedThumbColor = Palette.RoomInkDim, uncheckedBorderColor = Color.Transparent),
+                        colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.on(Palette.Accent), uncheckedTrackColor = Palette.RoomCard, uncheckedThumbColor = Palette.RoomInkDim, uncheckedBorderColor = Color.Transparent),
                     )
                 }
                 Hairline(Modifier.padding(horizontal = 24.dp), color = Palette.RoomHairline)

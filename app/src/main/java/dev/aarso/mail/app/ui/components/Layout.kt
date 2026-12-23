@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.layout.ContentScale
@@ -63,6 +64,7 @@ import dev.aarso.mail.app.R
 import dev.aarso.mail.app.ui.theme.LocalMetrics
 import dev.aarso.mail.app.ui.theme.Palette
 import dev.aarso.mail.app.ui.theme.Type
+import dev.aarso.mail.app.ui.theme.luminance
 import dev.aarso.mail.discovery.ProviderPreset
 import kotlin.math.max
 
@@ -186,7 +188,7 @@ fun PageFooter(
                 .background(if (enabled) Palette.Navy else Palette.Navy.copy(alpha = 0.3f))
                 .clickable(enabled = enabled, role = Role.Button, onClick = onPrimary),
             contentAlignment = Alignment.Center,
-        ) { Text(primary, style = Type.body.copy(color = Color.White), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp)) }
+        ) { Text(primary, style = Type.body.copy(color = Palette.on(Palette.Navy)), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp)) }
     }
 }
 
@@ -206,7 +208,7 @@ fun Statement(
     bits: List<Bit>,
     modifier: Modifier = Modifier,
     ink: Color = Palette.Navy,
-    link: Color = Palette.Window,
+    link: Color = Palette.SheetLink,
     style: TextStyle = Type.headline(LocalMetrics.current),
 ) {
     val linkStyles = TextLinkStyles(SpanStyle(color = link, textDecoration = TextDecoration.Underline))
@@ -231,7 +233,7 @@ fun FirstRun(onAdd: () -> Unit) {
         val w = activity?.window
         val c = w?.let { WindowCompat.getInsetsController(it, view) }
         val before = c?.isAppearanceLightStatusBars
-        c?.isAppearanceLightStatusBars = true
+        c?.isAppearanceLightStatusBars = luminance(Palette.Sheet.toArgb()) > 0.18
         onDispose { c?.isAppearanceLightStatusBars = before ?: false }
     }
     val w = LocalMetrics.current.widthDp
@@ -253,6 +255,7 @@ fun EmptyStatement(bits: List<Bit>, modifier: Modifier = Modifier, dark: Boolean
         bits,
         modifier.fillMaxWidth().padding(horizontal = m.gutter, vertical = 32.dp),
         ink = if (dark) Palette.RoomInk else Palette.Navy,
+        link = if (dark) Palette.Window else Palette.SheetLink,
         style = Type.title.copy(fontSize = 28.sp, lineHeight = 34.sp),
     )
 }
@@ -332,7 +335,7 @@ fun CenteredLabel(text: String, modifier: Modifier = Modifier) {
 /** The brand splash: the supplied artwork, anchored bottom, on the brand navy. */
 @Composable
 fun BrandSplash(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize().background(Palette.Navy)) {
+    Box(modifier.fillMaxSize().background(Palette.Brand)) {
         Image(
             painterResource(R.drawable.brand_splash), null,
             Modifier.fillMaxWidth().align(Alignment.BottomStart),

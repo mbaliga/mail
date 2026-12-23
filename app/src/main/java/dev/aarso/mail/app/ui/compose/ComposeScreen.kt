@@ -282,7 +282,7 @@ fun ComposeScreen(initial: Draft, onClose: () -> Unit) {
                             context.notes.size.takeIf { it > 0 }?.let { countPhrase(it, "note") },
                         ).joinToString(" and "),
                         true, { context = MailAi.DraftContext() },
-                        leading = { HyIcon(HyIcons.close, "Clear", androidx.compose.ui.graphics.Color.White, size = 12.dp) },
+                        leading = { HyIcon(HyIcons.close, "Clear", Palette.on(Palette.SheetInk), size = 12.dp) },
                     )
                 }
             }

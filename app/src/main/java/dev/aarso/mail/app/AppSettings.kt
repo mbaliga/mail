@@ -62,6 +62,9 @@ data class AppSettings(
     val cloudEngines: List<CloudEngineConfig> = emptyList(),
     /** Path to a local Gemma model file (.task / .bin) for devices without AICore. */
     val localModelPath: String? = null,
+    // ---- Look ----
+    /** The text of the theme file in use; empty for the app's own colours. */
+    val themeJson: String = "",
     // ---- Misc ----
     val feedbackOptIn: Boolean = false,
     val onboarded: Boolean = false,

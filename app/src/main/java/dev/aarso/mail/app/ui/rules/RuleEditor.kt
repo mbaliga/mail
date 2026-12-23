@@ -153,7 +153,7 @@ fun RuleEditor(initial: MailRule?, onClose: () -> Unit) {
             Row(Modifier.padding(top = 22.dp), verticalAlignment = Alignment.CenterVertically) {
                 androidx.compose.foundation.layout.Box {
                     Text(
-                        triggerPhrase(built), style = Type.heading.copy(color = Palette.Window, textDecoration = TextDecoration.Underline),
+                        triggerPhrase(built), style = Type.heading.copy(color = Palette.SheetLink, textDecoration = TextDecoration.Underline),
                         modifier = Modifier.clickable { triggerMenu = true },
                     )
                     DropdownMenu(triggerMenu, { triggerMenu = false }) {
@@ -180,7 +180,7 @@ fun RuleEditor(initial: MailRule?, onClose: () -> Unit) {
 
                 if (form.isGroup) {
                     Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (form.any) "any of these" else "all of these", style = Type.body.copy(color = Palette.Window, textDecoration = TextDecoration.Underline),
+                        Text(if (form.any) "any of these" else "all of these", style = Type.body.copy(color = Palette.SheetLink, textDecoration = TextDecoration.Underline),
                             modifier = Modifier.clickable { form = form.copy(any = !form.any) })
                         Text(" must match", style = Type.body.copy(color = Palette.SheetInkDim))
                     }
@@ -198,7 +198,7 @@ fun RuleEditor(initial: MailRule?, onClose: () -> Unit) {
             preview?.let { (p, sample) ->
                 Text(
                     "Matches ${countPhrase(p.count, "message")}" + if (p.count > 0) (if (showSample) "  ▾" else "  ▸") else "",
-                    style = Type.body.copy(color = Palette.Window), modifier = Modifier.padding(top = 14.dp).clickable(enabled = p.count > 0) { showSample = !showSample },
+                    style = Type.body.copy(color = Palette.SheetLink), modifier = Modifier.padding(top = 14.dp).clickable(enabled = p.count > 0) { showSample = !showSample },
                 )
                 if (showSample) for (h in sample) Text("· ${h.from?.shortName() ?: ""} — ${h.subject}", style = Type.small, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }

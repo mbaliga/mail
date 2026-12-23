@@ -186,7 +186,7 @@ fun ListenFab(playing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifi
             .semantics { contentDescription = if (playing) "Stop reading" else "Read my mail aloud" },
         contentAlignment = Alignment.Center,
     ) {
-        HyIcon(if (playing) HyIcons.stop else HyIcons.ear, null, Color.White, size = if (playing) 22.dp else 30.dp)
+        HyIcon(if (playing) HyIcons.stop else HyIcons.ear, null, Palette.on(Palette.FabTop), size = if (playing) 22.dp else 30.dp)
     }
 }
 
@@ -239,7 +239,7 @@ fun SheetChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Mo
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         leading?.invoke()
-        Text(text, style = Type.label.copy(color = if (selected) Color.White else Palette.SheetInk), maxLines = 1)
+        Text(text, style = Type.label.copy(color = if (selected) Palette.on(Palette.SheetInk) else Palette.SheetInk), maxLines = 1)
     }
 }
 
@@ -248,7 +248,7 @@ fun SheetChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Mo
 fun RoomChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Text(
         text,
-        style = Type.label.copy(color = if (selected) Color.Black else Palette.RoomInk),
+        style = Type.label.copy(color = if (selected) Palette.OnRoomInk else Palette.RoomInk),
         modifier = modifier
             .clip(RoundedCornerShape(2.dp))
             .background(if (selected) Palette.RoomInk else Color.Transparent)
@@ -271,7 +271,7 @@ fun TextAction(text: String, color: Color, onClick: () -> Unit, modifier: Modifi
 
 /** A solid button. */
 @Composable
-fun SolidButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, background: Color = Palette.SheetInk, ink: Color = Color.White) {
+fun SolidButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, background: Color = Palette.SheetInk, ink: Color = Palette.on(background)) {
     Box(
         modifier
             .clip(RoundedCornerShape(2.dp))
@@ -307,8 +307,8 @@ fun SwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, subt
         Switch(
             checked = checked, onCheckedChange = onChange, enabled = enabled,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White, checkedTrackColor = if (dark) Palette.Accent else Palette.SheetInk,
-                uncheckedThumbColor = if (dark) Palette.RoomInkDim else Color.White, uncheckedTrackColor = if (dark) Palette.RoomCard else Palette.Hairline,
+                checkedThumbColor = Palette.on(if (dark) Palette.Accent else Palette.SheetInk), checkedTrackColor = if (dark) Palette.Accent else Palette.SheetInk,
+                uncheckedThumbColor = if (dark) Palette.RoomInkDim else Palette.Sheet, uncheckedTrackColor = if (dark) Palette.RoomCard else Palette.Hairline,
                 uncheckedBorderColor = Color.Transparent,
             ),
         )

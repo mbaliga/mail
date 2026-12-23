@@ -225,6 +225,9 @@ Conversations, drafts and the outbox open in their own tabs along the foot of th
 ### Splash
 There is one splash: the system window is plain navy (no icon), and the supplied artwork (`brand_splash.xml`, a vector, so sharp at any resolution) fades in over it for the first moments of a cold start.
 
+### Theme file
+Settings, Look takes colours from a file: the [colour file](https://asystemofcells.dev/themes/) that Fotoz, Runout and Fylz read. The bar and the dark rooms wear its dark half and the mail sheet its light half, because both are on screen at once. The whole file is shown before it is used. The mail itself, the splash and the big Places wheel keep their own colours.
+
 ### The home assistant (agentic, local first)
 Home follows the supplied view: a black bar (back to Places, the assistant, Settings) over a white sheet with the headline sentence, tl;dr toggle, tabs and list. The sparkle in the bar opens the assistant: tell it what to do ("clear old newsletters", "what needs a reply?") or tap *Tidy up*. It looks through your mail with read-only tools (search, count, read), then lists **suggestions** — archive, mark read, star, snooze, label, draft a reply, make a rule — each ticked or unticked for you to review. Nothing happens until you press Apply; applied batches can be undone, drafts open in a tab and are never sent, rules open for review, and anything that trashes mail starts unticked.
 

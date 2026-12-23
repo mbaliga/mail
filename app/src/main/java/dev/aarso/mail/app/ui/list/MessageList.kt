@@ -239,7 +239,7 @@ fun MessageList(
                     onScrubTo = { scope.launch { listState.scrollToItem(it + 1) } },
                     inkColor = Palette.SheetInkDim,
                     accentColor = Palette.Navy,
-                    bubbleTextColor = Color.White,
+                    bubbleTextColor = Palette.on(Palette.Navy),
                     modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
                 )
             }
@@ -277,7 +277,7 @@ private fun swipe(app: dev.aarso.mail.app.ui.AppState, h: MessageHeader, action:
 private fun swipeLook(a: SwipeAction): Triple<Color, ImageVector, String> = when (a) {
     SwipeAction.ARCHIVE -> Triple(Palette.Navy, HyIcons.archive, "Archive")
     SwipeAction.TRASH -> Triple(Palette.Danger, HyIcons.trash, "Delete")
-    SwipeAction.READ -> Triple(Palette.Window, HyIcons.mail, "Read")
+    SwipeAction.READ -> Triple(Palette.SheetLink, HyIcons.mail, "Read")
     SwipeAction.SNOOZE -> Triple(Palette.FabTop, HyIcons.snooze, "Snooze")
     SwipeAction.STAR -> Triple(Palette.Warning, HyIcons.star, "Star")
     SwipeAction.NONE -> Triple(Color.Transparent, HyIcons.minus, "")
@@ -332,9 +332,9 @@ fun MessageRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (dir == SwipeToDismissBoxValue.StartToEnd) Arrangement.Start else Arrangement.End,
             ) {
-                HyIcon(icon, null, Color.White, size = 22.dp)
+                HyIcon(icon, null, Palette.on(color), size = 22.dp)
                 Spacer(Modifier.width(10.dp))
-                Text(label, style = Type.label.copy(color = Color.White))
+                Text(label, style = Type.label.copy(color = Palette.on(color)))
             }
         },
     ) {

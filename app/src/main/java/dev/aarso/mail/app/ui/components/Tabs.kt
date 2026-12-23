@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.aarso.mail.app.ui.Tab
+import dev.aarso.mail.app.ui.theme.Palette
 import dev.aarso.mail.app.ui.theme.Type
 
 /** A tab leaning to the right, like a file-folder index: the top edge is shorter than the bottom. */
@@ -50,7 +51,7 @@ fun TabBar(tabs: List<Tab>, active: Tab, onSelect: (Tab) -> Unit, onClose: (Tab)
     val haptics = LocalHapticFeedback.current
     LaunchedEffect(active, tabs.size) { tabs.indexOf(active).takeIf { it >= 0 }?.let { state.animateScrollToItem(it) } }
     LazyRow(
-        modifier.fillMaxWidth().background(Color.Black).navigationBarsPadding().padding(top = 6.dp),
+        modifier.fillMaxWidth().background(Palette.Field).navigationBarsPadding().padding(top = 6.dp),
         state = state,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
@@ -58,7 +59,7 @@ fun TabBar(tabs: List<Tab>, active: Tab, onSelect: (Tab) -> Unit, onClose: (Tab)
             val on = t === active
             Box(
                 Modifier.height(40.dp).widthIn(min = 88.dp, max = 168.dp).clip(SlantedTab)
-                    .background(if (on) Brush.horizontalGradient(listOf(Color.White, Color(0xFFD9DADF))) else Brush.horizontalGradient(listOf(Color(0xFF454545), Color(0xFF383838))))
+                    .background(Brush.horizontalGradient(if (on) Palette.OpenTab else Palette.OtherTab))
                     .combinedClickable(
                         role = Role.Tab,
                         onClick = { onSelect(t) },
@@ -69,12 +70,12 @@ fun TabBar(tabs: List<Tab>, active: Tab, onSelect: (Tab) -> Unit, onClose: (Tab)
             ) {
                 Row(Modifier.padding(start = 14.dp, end = 26.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        t.title, style = Type.body.copy(color = if (on) Color(0xFF111111) else Color.White),
+                        t.title, style = Type.body.copy(color = if (on) Palette.OpenTabInk else Palette.OtherTabInk),
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                     )
                     if (on && t.closable) {
                         Text(
-                            "×", style = Type.heading.copy(color = Color(0xFF111111)),
+                            "×", style = Type.heading.copy(color = Palette.OpenTabInk),
                             modifier = Modifier.padding(start = 8.dp).combinedClickable(onClick = { onClose(t) }),
                         )
                     }
