@@ -20,7 +20,11 @@ final class MailOnScreenTests: XCTestCase {
     private func element(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
     @discardableResult
     private func wait(_ e: XCUIElement, _ seconds: TimeInterval = 20, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        XCTAssertTrue(e.waitForExistence(timeout: seconds), "\(e) never came", file: file, line: line)
+        if !e.waitForExistence(timeout: seconds) {
+            let words = app.staticTexts.allElementsBoundByIndex.prefix(40).map { $0.label }
+            let buttons = app.buttons.allElementsBoundByIndex.prefix(40).map { "\($0.identifier) '\($0.label.prefix(40))'\($0.isEnabled ? "" : " (off)")" }
+            XCTFail("\(e) never came. On the page: \(words); to press: \(buttons)".replacingOccurrences(of: "\n", with: " "), file: file, line: line)
+        }
         return e
     }
     /// What was typed reaches the page a moment after the typing is done.
@@ -32,6 +36,18 @@ final class MailOnScreenTests: XCTestCase {
         return so()
     }
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) { wait(element(id), file: file, line: line).tap() }
+    /// The page's one action. It moves with the keyboard and waits for what was typed: pressed once it is still and on.
+    private func press(file: StaticString = #filePath, line: UInt = #line) {
+        let b = wait(element("primary"), file: file, line: line)
+        XCTAssertTrue(soon { b.isEnabled }, "the action stayed off", file: file, line: line)
+        var last = CGRect.null
+        XCTAssertTrue(soon {
+            let now = b.frame
+            defer { last = now }
+            return now == last
+        }, "the action kept moving", file: file, line: line)
+        b.tap()
+    }
     private func type(_ id: String, _ text: String, secret: Bool = false) {
         let f = wait(secret ? app.secureTextFields[id].firstMatch : app.textFields[id].firstMatch)
         // What is under the bar, the foot or the keyboard cannot be pressed: a person would move the page first.
@@ -66,27 +82,27 @@ final class MailOnScreenTests: XCTestCase {
 
         // A provider that cannot work says so before a password is asked for.
         type("email", "someone@outlook.com")
-        tap("primary")
+        press()
         wait(element("unavailable"))
         XCTAssertFalse(app.secureTextFields["password"].exists)
-        tap("primary")
+        press()
 
         type("email", "ada@example.test")
         type("name", "Ada")
         picture("2-add-account")
-        tap("primary")
+        press()
         wait(says("find mail servers for example.test"))
         type("password", "wrong", secret: true)
         type("imapHost", "localhost")
         type("imapPort", "10993")
         type("smtpHost", "localhost")
         type("smtpPort", "10465")
-        tap("primary")
+        press()
         wait(says("accept that sign-in"))
         XCTAssertFalse(says("wrong").exists)
         picture("3-refused")
         type("password", "correct horse", secret: true)
-        tap("primary")
+        press()
 
         // The system may offer to save what was typed; that is between it and the person.
         for home in [app!, XCUIApplication(bundleIdentifier: "com.apple.springboard")] where home.buttons["Not Now"].waitForExistence(timeout: 3) { home.buttons["Not Now"].tap() }
@@ -113,7 +129,7 @@ final class MailOnScreenTests: XCTestCase {
         XCTAssertTrue(soon { (text.value as? String ?? "").hasPrefix("Thursday it is. ") }, text.value as? String ?? "")
         picture("6-reply")
         type("to", "ada@example.test")
-        tap("primary")
+        press()
         wait(says("Sending"))
         picture("7-sending")
         if app.buttons["back"].exists { tap("back") }
