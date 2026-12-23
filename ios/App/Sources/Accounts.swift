@@ -4,17 +4,20 @@ import SwiftUI
 struct FirstRun: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
+            // The black behind the clock, from edge to edge.
             Color.field.frame(height: 0).background(Color.field.ignoresSafeArea(edges: .top))
-            Spacer()
-            Words("You\u{2019}re not\nset up yet.\n\nGet\nstarted by", 46).foregroundStyle(.navy).lineSpacing(3)
-            Button { model.path.append(.setup(again: nil)) } label: { Words("adding an\naccount.", 46).underline().foregroundStyle(.tap).multilineTextAlignment(.leading).lineSpacing(3) }
-                .buttonStyle(.plain).accessibilityIdentifier("addAccount")
-            Color.clear.frame(height: 48)
+            VStack(alignment: .leading, spacing: 0) {
+                Spacer()
+                Words("You\u{2019}re not\nset up yet.\n\nGet\nstarted by", 46).foregroundStyle(.navy).lineSpacing(3)
+                Button { model.path.append(.setup(again: nil)) } label: { Words("adding an\naccount.", 46).underline().foregroundStyle(.tap).multilineTextAlignment(.leading).lineSpacing(3) }
+                    .buttonStyle(.plain).accessibilityIdentifier("addAccount")
+                Color.clear.frame(height: 48)
+            }
+            .minimumScaleFactor(0.5)
+            .padding(.horizontal, 44)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-        .minimumScaleFactor(0.5)
-        .padding(.horizontal, 44)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(Color.sheet.ignoresSafeArea())
     }
 }

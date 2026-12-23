@@ -28,11 +28,24 @@ final class MailOnScreenTests: XCTestCase {
     private func tap(_ id: String, file: StaticString = #filePath, line: UInt = #line) { wait(element(id), file: file, line: line).tap() }
     private func type(_ id: String, _ text: String, secret: Bool = false) {
         let f = wait(secret ? app.secureTextFields[id].firstMatch : app.textFields[id].firstMatch)
-        // A coordinate is pressed wherever it is, so the page has to be brought to it first.
-        for i in 0..<8 where !f.isHittable { if i < 3 { app.swipeUp() } else { app.swipeDown() } }
-        // At the far end, so that the cursor is after what is there.
-        f.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
-        if !secret, let had = f.value as? String, !had.isEmpty, had != f.placeholderValue { f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: had.count)) }
+        // What is under the bar, the foot or the keyboard cannot be pressed: a person would move the page first.
+        for _ in 0..<8 {
+            let below = [element("primary"), app.keyboards.firstMatch].filter { $0.exists }.map { $0.frame.minY - 20 }.min() ?? app.frame.maxY
+            let above = element("back").exists ? element("back").frame.maxY : 0
+            let up = f.frame.maxY > below
+            if !up, f.frame.minY >= above { break }
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.42 : 0.24))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.24 : 0.42)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        // At the far end, so that the cursor is after what is there. A long line starts out showing its beginning, so
+        // what is left of it is gone after once more.
+        let end = f.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5))
+        end.tap()
+        for _ in 0..<4 {
+            guard !secret, let had = f.value as? String, !had.isEmpty, had != f.placeholderValue else { break }
+            f.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: had.count))
+            end.tap()
+        }
         f.typeText(text)
     }
     private func row(_ words: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "identifier == 'message' AND label CONTAINS %@", words)).firstMatch }
@@ -105,7 +118,9 @@ final class MailOnScreenTests: XCTestCase {
 
         // Archive, and undo.
         row("Notes from Tuesday").swipeRight()
-        if app.buttons["Archive"].firstMatch.waitForExistence(timeout: 2) { app.buttons["Archive"].firstMatch.tap() }
+        // The one the swipe shows, not the open message's own on an iPad.
+        let swiped = app.collectionViews.buttons["Archive"].firstMatch
+        if swiped.waitForExistence(timeout: 2) { swiped.tap() }
         wait(says("Archived"))
         XCTAssertTrue(row("Notes from Tuesday").waitForNonExistence(timeout: 5))
         picture("8-archived")
