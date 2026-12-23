@@ -172,9 +172,10 @@ fun ComposeScreen(initial: Draft, onClose: () -> Unit) {
         }
     }
 
+    // Saving, sending and discarding outlive this screen: it closes in the same breath, and its own scope is cancelled with it.
     fun close() {
-        scope.launch {
-            val d = draft
+        val d = draft
+        app.scope.launch {
             if (!sent && (d.textBody.isNotBlank() || d.subject.isNotBlank() || d.to.isNotEmpty())) g.store.saveDraft(d.copy(updatedAt = System.currentTimeMillis()))
         }
         onClose()
@@ -185,8 +186,8 @@ fun ComposeScreen(initial: Draft, onClose: () -> Unit) {
         if (draft.to.isEmpty() && draft.cc.isEmpty() && draft.bcc.isEmpty()) { app.say("Add someone to send to"); return }
         sent = true
         val d = draft.copy(sendAt = at)
-        scope.launch {
-            val undo = if (at > 0) 0 else settings.undoSendSeconds
+        val undo = if (at > 0) 0 else settings.undoSendSeconds
+        app.scope.launch {
             val id = g.send(d, undo)
             if (at == 0L) app.sent(id, d.subject, undo) else app.say("Scheduled for ${fullWhen(at)}")
         }
@@ -203,7 +204,8 @@ fun ComposeScreen(initial: Draft, onClose: () -> Unit) {
         actions = {
             IconAction(HyIcons.trash, "Discard", Palette.Ink, {
                 sent = true
-                scope.launch { if (draft.id > 0) g.store.deleteDraft(draft.id) }
+                val id = draft.id
+                app.scope.launch { if (id > 0) g.store.deleteDraft(id) }
                 onClose()
             })
         },

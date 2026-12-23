@@ -585,6 +585,20 @@ class ScreensTest {
         show("compose", waitFor = "Subject") { ComposeScreen(Drafts.new(a, to = listOf(EmailAddress("priya@example.com", "Priya Raman")))) {} }
     }
 
+    /** The writing screen closes as Send is tapped. The message has to be queued, and its sending job set, all the same. */
+    @Test fun sendingOutlivesTheScreen() {
+        val a = runBlocking { graph.store.accounts().first() }
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        val draft = Drafts.new(a, to = listOf(EmailAddress("priya@example.com", "Priya Raman"))).copy(subject = "Lease", textBody = "On my way")
+        show("compose-send", waitFor = "Subject") { if (open.value) ComposeScreen(draft) { open.value = false } }
+        rule.onNodeWithText("Send").performClick()
+        rule.waitUntil(10_000) { !open.value }
+        rule.waitUntil(30_000) {
+            runBlocking { graph.store.outbox() }.any { it.draft.subject == "Lease" } &&
+                androidx.work.WorkManager.getInstance(ApplicationProvider.getApplicationContext()).getWorkInfosForUniqueWork("outbox").get().isNotEmpty()
+        }
+    }
+
     @Test fun settings() = show("settings", waitFor = "ACCOUNTS") { SettingsScreen {} }
 
     // ---- the same screens in a theme file's colours ----
