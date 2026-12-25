@@ -41,7 +41,8 @@ sentence was checked against source; the ones that still need a phone are in the
 
 - **Signing.** `.github/workflows/signed-release.yml` builds the Play bundle (MediaPipe split into an
   on-demand module), signs it with the upload key and refuses a debug-signed file. Its secrets are
-  `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+  `YOUVEGOTMAIL_UPLOAD_KEYSTORE_B64`, `YOUVEGOTMAIL_UPLOAD_KEYSTORE_PASSWORD`,
+  `YOUVEGOTMAIL_UPLOAD_KEY_ALIAS`, `YOUVEGOTMAIL_UPLOAD_KEY_PASSWORD` (or the older `ANDROID_` names).
   Without them it still builds and labels the output UNSIGNED.
 - **The shrunk build runs.** CI installs the R8 release APK on an Android 16 emulator and goes from first
   run to a refused password, a working sign-in, reading, sending, a restart, Settings and the policy.
