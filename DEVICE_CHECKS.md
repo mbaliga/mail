@@ -9,7 +9,7 @@ Gmail or iCloud app password ready, and a second address to write to.
 4. **Outlook.** Type an outlook.com address. It says Microsoft accounts can't be added yet, with no password box.
 5. **Home.** The sentence shows a believable count. Change both blue phrases, drag across the tabs, and tap the ear: it reads the list aloud.
 6. **Read.** Open a message with pictures. They wait for "Load". Swipe to the next message, then back.
-7. **Write.** Send a message with a photo to your second address. "Undo" works for ten seconds; after that the message arrives with the photo, and a copy is in Sent on the web.
+7. **Write.** Share a photo from your gallery to the app and send it to your second address. "Undo" works for ten seconds; after that the message arrives with the photo, and a copy is in Sent on the web.
 8. **Act.** Swipe one message to archive and long-press to select several, then delete. Undo works, and the web shows the same.
 9. **Notification.** Close the app and send yourself a message. A notification arrives within about 15 minutes, or within seconds with Settings, Instant mail on. Archive from the notification.
 10. **Rule.** In Rules, make "from: (your second address), star it". The count of matching mail looks right, and the next message from there arrives starred.

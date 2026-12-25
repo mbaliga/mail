@@ -55,7 +55,7 @@ Mail passwords, app passwords, tokens, AI keys and the Hugging Face token are en
 
 ## Your mail on this phone
 
-Messages, drafts and attachments you open are kept in the app's private storage, so it can work offline and search. By default it keeps 90 days of mail per account; you can choose more or less. This storage is protected by Android's app sandbox and the phone's own encryption. The app does not add a second layer of encryption to it.
+Messages, drafts and attachments you open are kept in the app's private storage, so it can work offline and search. By default it keeps 90 days of mail per account; you can choose more or less. Mail outside that period is removed from the phone at the next sync, not from your mail server. Mail you starred, pinned, snoozed or asked to be reminded about stays. A POP3 account keeps everything its server holds, and your sent mail stays on the phone. This storage is protected by Android's app sandbox and the phone's own encryption. The app does not add a second layer of encryption to it.
 
 The app also keeps on the phone your settings, rules and saved searches, reminders, summaries, and a list of the people in your mail for suggesting addresses. It does not read your phone's contacts.
 

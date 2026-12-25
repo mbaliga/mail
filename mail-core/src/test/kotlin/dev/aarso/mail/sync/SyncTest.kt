@@ -35,6 +35,8 @@ class SyncTest {
         override suspend fun put(ref: SecretRef, value: String) { map[ref.key] = value }
         override suspend fun delete(ref: SecretRef) { map.remove(ref.key) }
     }
+    /** The day after the messages below arrived, so they are always inside the period that is kept. */
+    private val clock = Clock { java.time.Instant.parse("2026-11-04T12:00:00Z").toEpochMilli() }
     private val tokens = object : TokenProvider { override suspend fun accessToken(account: Account, forceRefresh: Boolean) = "unused" }
 
     @Before fun setUp() {
@@ -114,7 +116,7 @@ class SyncTest {
         val server = FakeImapServer().also(::seed)
         server.start().use { socket ->
             val acct = store.saveAccount(account(socket.port))
-            val sync = MailSync(store, AccountConnector(secrets, tokens), HeuristicAnalyzer())
+            val sync = MailSync(store, AccountConnector(secrets, tokens), HeuristicAnalyzer(), clock)
             // Sent first, so the reply can be recognised as a reply to me.
             val report = sync.sync(acct)
             assertNull(report.error?.let { it.stackTraceToString() }, report.error)
@@ -149,7 +151,7 @@ class SyncTest {
         val server = FakeImapServer().also(::seed)
         server.start().use { socket ->
             val acct = store.saveAccount(account(socket.port))
-            val sync = MailSync(store, AccountConnector(secrets, tokens), HeuristicAnalyzer())
+            val sync = MailSync(store, AccountConnector(secrets, tokens), HeuristicAnalyzer(), clock)
             sync.sync(acct)
         }
         // A second connection for the second sync: the fake serves one connection per start().
@@ -176,7 +178,7 @@ class SyncTest {
         server.start().use { socket ->
             val moved = acct.copy(incoming = acct.incoming!!.copy(port = socket.port))
             store.saveAccount(moved)
-            val sync = MailSync(store, AccountConnector(secrets, tokens), HeuristicAnalyzer())
+            val sync = MailSync(store, AccountConnector(secrets, tokens), HeuristicAnalyzer(), clock)
             val report = sync.sync(moved)
             assertNull(report.error)
         }

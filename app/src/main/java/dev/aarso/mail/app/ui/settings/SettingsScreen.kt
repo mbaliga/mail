@@ -54,7 +54,9 @@ import dev.aarso.mail.digest.DigestBuilder
 import dev.aarso.mail.digest.DigestWindow
 import dev.aarso.mail.model.Account
 import dev.aarso.mail.model.Category
+import dev.aarso.mail.model.IncomingProtocol
 import dev.aarso.mail.model.NotifyLevel
+import dev.aarso.mail.model.SyncPolicy
 import kotlinx.coroutines.launch
 
 @Composable
@@ -239,7 +241,12 @@ private fun AccountEditor(a: Account, onRemove: () -> Unit) {
         SwitchRow("Sync this account", a.enabled, { v -> save { it.copy(enabled = v) } })
         SwitchRow("Keep a connection open when instant mail is on", a.sync.push, { v -> save { it.copy(sync = it.sync.copy(push = v)) } })
         SwitchRow("Download messages for offline", a.sync.prefetchBodies, { v -> save { it.copy(sync = it.sync.copy(prefetchBodies = v)) } }, subtitle = "Summaries, codes and search work best with this on")
-        ChoiceRow("Keep on this phone", listOf(30, 90, 365, 3650), a.sync.windowDays, { if (it >= 3650) "Everything" else if (it >= 365) "1 year" else "$it days" }, { v -> save { it.copy(sync = it.sync.copy(windowDays = v)) } })
+        // A POP3 server cannot be asked for mail by date, so there everything it holds is kept.
+        if (a.protocol != IncomingProtocol.POP3) ChoiceRow(
+            "Keep on this phone", listOf(30, 90, 365, SyncPolicy.KEEP_EVERYTHING), a.sync.windowDays,
+            { if (it >= SyncPolicy.KEEP_EVERYTHING) "Everything" else if (it >= 365) "1 year" else "$it days" },
+            { v -> scope.launch { g.store.saveAccount(a.copy(sync = a.sync.copy(windowDays = v))); Work.syncNow(g.context, a.id) } },
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextAction("Sign in again", Palette.Navy, { app.open(Screen.AccountSetup(a.id)) })
             TextAction("Sync now", Palette.Navy, { Work.syncNow(g.context, a.id) })

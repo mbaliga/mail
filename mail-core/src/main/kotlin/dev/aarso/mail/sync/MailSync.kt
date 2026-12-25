@@ -24,6 +24,7 @@ import dev.aarso.mail.model.MailboxRole
 import dev.aarso.mail.model.MessageBody
 import dev.aarso.mail.model.MessageHeader
 import dev.aarso.mail.model.PartInfo
+import dev.aarso.mail.model.SyncPolicy
 import dev.aarso.mail.net.AuthenticationException
 import dev.aarso.mail.store.MailStore
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +46,7 @@ data class AccountSyncState(
     val needsReauth: Boolean = false,
 )
 
+/** [newMessages]: what this pass brought to the phone, whether it is new or older mail being filled in. */
 data class SyncReport(val accountId: Long, val newMessages: List<MessageHeader>, val error: Throwable? = null)
 
 /**
@@ -54,7 +56,8 @@ data class SyncReport(val accountId: Long, val newMessages: List<MessageHeader>,
  * then mailboxes, then per-mailbox expunges → flag changes → new mail (newest first, so the digest
  * fills from the top), then bodies for the newest messages, then analysis. Every step is
  * incremental on the protocol's own cursor: QRESYNC/CONDSTORE mod-sequences on IMAP, state strings
- * on JMAP, UIDLs on POP3.
+ * on JMAP, UIDLs on POP3. Cursors move only when a pass is complete, so one that was cut short is
+ * finished by the next.
  */
 class MailSync(
     private val store: MailStore,
@@ -65,7 +68,32 @@ class MailSync(
     private val _state = MutableStateFlow<Map<Long, AccountSyncState>>(emptyMap())
     val state: StateFlow<Map<Long, AccountSyncState>> = _state.asStateFlow()
 
-    /** Called with each account's genuinely new messages after they are stored and analysed. */
+    /** What a pass stored, and which of it [arrived] since the last complete one. Only the latter runs rules and alerts. */
+    private class Pulled(val stored: List<MessageHeader>, val arrived: List<MessageHeader>)
+
+    /** The start of the period the account keeps. Never 0, which stands for "not known". */
+    private fun windowStart(account: Account): Long =
+        if (account.sync.windowDays >= SyncPolicy.KEEP_EVERYTHING) 1 else clock.now() - account.sync.windowDays * DAY
+
+    /**
+     * Let go of mail that has fallen out of the period: at once when the setting changed, otherwise once a day. The
+     * two days' grace is because servers search by date, not by time.
+     */
+    private suspend fun keepPeriod(account: Account) {
+        if (account.protocol == IncomingProtocol.POP3) return // The server cannot be asked by date; it all stays.
+        val key = "sync.kept.${account.id}"
+        val stamp = "${account.sync.windowDays}:${clock.now() / DAY}"
+        if (store.setting(key) == stamp) return
+        if (account.sync.windowDays < SyncPolicy.KEEP_EVERYTHING) {
+            val before = windowStart(account) - 2 * DAY
+            store.forgetOlder(account.id, before)
+            val filled = "$JMAP_FILLED${account.id}"
+            store.setting(filled)?.toLongOrNull()?.let { if (it < before) store.putSetting(filled, before.toString()) }
+        }
+        store.putSetting(key, stamp)
+    }
+
+    /** Called with the messages that arrived since the last complete sync, after they are stored and analysed. */
     var onNewMail: suspend (Account, List<MessageHeader>) -> Unit = { _, _ -> }
 
     private val locks = ConcurrentHashMap<Long, Mutex>()
@@ -81,15 +109,16 @@ class MailSync(
     suspend fun sync(account: Account, inboxOnly: Boolean = false): SyncReport = lock(account.id).withLock {
         setState(account.id) { it.copy(running = true, phase = "connecting", lastError = null) }
         try {
-            val fresh = when (account.protocol) {
+            val pulled = when (account.protocol) {
                 IncomingProtocol.IMAP -> syncImap(account, inboxOnly)
                 IncomingProtocol.JMAP -> syncJmap(account)
                 IncomingProtocol.POP3 -> syncPop3(account)
             }
+            keepPeriod(account)
             store.recountMailboxes(account.id)
             setState(account.id) { it.copy(running = false, phase = "", lastSuccessAt = clock.now(), needsReauth = false) }
-            if (fresh.isNotEmpty()) onNewMail(account, fresh)
-            SyncReport(account.id, fresh)
+            if (pulled.arrived.isNotEmpty()) onNewMail(account, pulled.arrived)
+            SyncReport(account.id, pulled.stored)
         } catch (e: Exception) {
             setState(account.id) {
                 it.copy(running = false, phase = "", lastError = e.message ?: e::class.simpleName, needsReauth = e is AuthenticationException)
@@ -102,7 +131,7 @@ class MailSync(
     // IMAP
     // ==========================================================================================
 
-    private suspend fun syncImap(account: Account, inboxOnly: Boolean): List<MessageHeader> {
+    private suspend fun syncImap(account: Account, inboxOnly: Boolean): Pulled {
         val imap = connector.imap(account)
         try {
             setState(account.id) { it.copy(phase = "sending changes") }
@@ -115,13 +144,16 @@ class MailSync(
                 .sortedBy { if (it.role == MailboxRole.INBOX || it.role == MailboxRole.ALL) 0 else Roles.order(it.role) + 1 }
             if (inboxOnly) targets = targets.filter { it.role == MailboxRole.INBOX || (isGmail && it.role == MailboxRole.ALL) }
             val fresh = ArrayList<MessageHeader>()
+            val arrived = ArrayList<MessageHeader>()
             for (box in targets) {
                 setState(account.id) { it.copy(phase = box.name) }
-                fresh += syncImapMailbox(account, imap, box, isGmail)
+                val pulled = syncImapMailbox(account, imap, box, isGmail)
+                fresh += pulled.stored
+                arrived += pulled.arrived
             }
             if (account.sync.prefetchBodies) prefetchImapBodies(account, imap, boxes)
             reviewReplies(account, fresh)
-            return fresh
+            return Pulled(fresh, arrived)
         } finally {
             imap.logout()
         }
@@ -135,12 +167,12 @@ class MailSync(
         if (imap.condstoreEnabled) append(" MODSEQ")
     }
 
-    private suspend fun syncImapMailbox(account: Account, imap: ImapClient, initial: Mailbox, isGmail: Boolean): List<MessageHeader> {
+    private suspend fun syncImapMailbox(account: Account, imap: ImapClient, initial: Mailbox, isGmail: Boolean): Pulled {
         var box = initial
         val sel = imap.select(box.remoteId, knownUidValidity = box.uidValidity, knownModSeq = box.highestModSeq)
         if (box.uidValidity != 0L && sel.uidValidity != box.uidValidity) {
             store.resetMailbox(box.id)
-            box = box.copy(uidValidity = 0, highestModSeq = 0)
+            box = box.copy(uidValidity = 0, uidNext = 0, highestModSeq = 0, lastSyncAt = 0, filledSince = 0)
         }
         val local = store.uids(box.id)
         val flagItems = "UID FLAGS" + if (isGmail) " X-GM-LABELS" else ""
@@ -170,14 +202,30 @@ class MailSync(
             if (vanished.isNotEmpty()) store.deleteByUids(box.id, vanished)
         }
 
+        // Where the last complete pass ended; 0 when there has been none. The highest UID on the phone would not do: a
+        // pass cut short, or a message moved here from another folder, leaves gaps below it.
         val maxLocal = local.keys.maxOrNull() ?: 0
-        val windowStart = clock.now() - account.sync.windowDays * DAY
-        val newUids = if (maxLocal > 0) {
-            imap.uidSearch("UID ${maxLocal + 1}:*").filter { it > maxLocal }
-        } else {
-            imap.uidSearch("SINCE ${MailDates.formatImapSearch(windowStart)}")
+        val cursor = when {
+            box.lastSyncAt == 0L -> 0L
+            box.uidNext > 0 -> box.uidNext
+            else -> maxLocal + 1
         }
+        val windowStart = windowStart(account)
+        val newer = if (cursor > 0) imap.uidSearch("UID $cursor:*").filter { it >= cursor } else emptyList()
+        val whole = cursor > 0 && box.filledSince in 1..(windowStart + DAY)
+        val period = when {
+            whole -> emptyList()
+            windowStart <= DAY -> imap.uidSearch("ALL")
+            else -> imap.uidSearch("SINCE ${MailDates.formatImapSearch(windowStart)}")
+        }
+        // Moved away here but not yet on the server: still listed there, and not to be fetched back.
+        val leaving = if (whole) emptySet() else store.pendingOps(account.id, Long.MAX_VALUE, Int.MAX_VALUE)
+            .flatMap { it.op.targets }.filter { it.mailboxId == box.id }.map { it.uid }.toSet()
+        val newUids = (newer + period).filterTo(HashSet()) { it !in local && it !in leaving }
+        // A whole archive can come through here; only the recent part is handed on.
+        val recent = maxOf(windowStart, clock.now() - RECENT_DAYS * DAY)
         val fresh = ArrayList<MessageHeader>()
+        val arrived = ArrayList<MessageHeader>()
         val items = fetchItems(imap, isGmail)
         for (batch in newUids.sortedDescending().chunked(100)) {
             val fetched = imap.uidFetch(SequenceSet.of(batch), items)
@@ -185,10 +233,12 @@ class MailSync(
             val stored = store.insertMessages(mapped)
             val bodies = if (account.sync.prefetchBodies) fetchTextBodies(imap, stored, fetched) else emptyMap()
             for (h in stored) analyzeAndStore(account, h, bodies[h.id])
-            fresh += stored.filter { it.receivedAt >= windowStart }
+            fresh += stored.filter { it.receivedAt >= recent }
+            if (cursor > 0) arrived += stored.filter { it.uid >= cursor && it.receivedAt >= windowStart }
         }
-        store.updateMailboxCursor(box.id, sel.uidValidity, sel.uidNext, sel.highestModSeq, null, clock.now())
-        return fresh
+        val next = if (sel.uidNext > 0) sel.uidNext else maxOf(cursor, maxLocal + 1, (newUids.maxOrNull() ?: 0) + 1)
+        store.updateMailboxCursor(box.id, sel.uidValidity, next, sel.highestModSeq, null, clock.now(), if (whole) null else windowStart)
+        return Pulled(fresh, arrived)
     }
 
     /** Fetch the readable text parts (not attachments) of [stored], batched by section id. */
@@ -257,7 +307,7 @@ class MailSync(
     // JMAP
     // ==========================================================================================
 
-    private suspend fun syncJmap(account: Account): List<MessageHeader> {
+    private suspend fun syncJmap(account: Account): Pulled {
         val jmap = connector.jmap(account)
         setState(account.id) { it.copy(phase = "sending changes") }
         ops.flushJmap(account, jmap)
@@ -267,42 +317,53 @@ class MailSync(
         val byRemote = boxes.associateBy { it.remoteId }
         val names = remote.associate { it.id to it.name }
         val stateKey = "jmap.emailState.${account.id}"
+        val filledKey = "$JMAP_FILLED${account.id}"
+        val windowStart = windowStart(account)
+        val recent = maxOf(windowStart, clock.now() - RECENT_DAYS * DAY)
         val fresh = ArrayList<MessageHeader>()
-        val since = store.setting(stateKey)
-        if (since == null) {
-            val newState = jmap.emailState()
-            val after = java.time.Instant.ofEpochMilli(clock.now() - account.sync.windowDays * DAY).toString()
-            var position = 0
-            while (position < MAX_INITIAL) {
-                val q = jmap.queryEmails(buildJsonObject { put("after", after) }, position, 200)
-                if (q.ids.isEmpty()) break
-                fresh += storeJmap(account, jmap.getEmails(q.ids, withBodies = account.sync.prefetchBodies), byRemote, names, analyse = true)
-                position += q.ids.size
-                if (q.total != null && position >= q.total) break
-            }
-            store.putSetting(stateKey, newState)
-        } else {
-            var cursor: String = since
-            while (true) {
-                val ch = try {
-                    jmap.emailChanges(cursor)
-                } catch (e: JmapException) {
-                    if (e.type == "cannotCalculateChanges") {
-                        store.putSetting(stateKey, null)
-                        return syncJmap(account)
-                    }
-                    throw e
-                }
+        val arrived = ArrayList<MessageHeader>()
+
+        var cursor = store.setting(stateKey)
+        try {
+            while (cursor != null) {
+                val ch = jmap.emailChanges(cursor)
                 store.deleteByRemoteIds(account.id, ch.destroyed)
                 if (ch.updated.isNotEmpty()) storeJmap(account, jmap.getEmails(ch.updated, withBodies = false), byRemote, names, analyse = false)
-                if (ch.created.isNotEmpty()) fresh += storeJmap(account, jmap.getEmails(ch.created, withBodies = account.sync.prefetchBodies), byRemote, names, analyse = true)
+                if (ch.created.isNotEmpty()) arrived += storeJmap(account, jmap.getEmails(ch.created, withBodies = account.sync.prefetchBodies), byRemote, names, analyse = true)
                 cursor = ch.newState
                 if (!ch.hasMoreChanges) break
             }
-            store.putSetting(stateKey, cursor)
+            if (cursor != null) store.putSetting(stateKey, cursor)
+        } catch (e: JmapException) {
+            if (e.type != "cannotCalculateChanges") throw e
+            cursor = null
+            store.putSetting(stateKey, null)
+        }
+        fresh += arrived
+
+        // The first time, after the server forgot our place, or when the period was made longer: go through the whole
+        // period and fetch what is not here. What an interrupted pass already stored is not fetched again.
+        val filled = store.setting(filledKey)?.toLongOrNull() ?: 0
+        if (cursor == null || filled !in 1..(windowStart + DAY)) {
+            val newState = if (cursor == null) jmap.emailState() else null
+            val here = store.remoteIds(account.id).keys
+            val after = java.time.Instant.ofEpochMilli(windowStart).toString()
+            var position = 0
+            while (true) {
+                val q = jmap.queryEmails(buildJsonObject { put("after", after) }, position, 200)
+                if (q.ids.isEmpty()) break
+                val (known, missing) = q.ids.partition { it in here }
+                val stored = if (missing.isEmpty()) emptyList() else storeJmap(account, jmap.getEmails(missing, withBodies = account.sync.prefetchBodies), byRemote, names, analyse = true)
+                fresh += stored.filter { it.receivedAt >= recent }
+                if (newState != null && known.isNotEmpty()) storeJmap(account, jmap.getEmails(known, withBodies = false), byRemote, names, analyse = false)
+                position += q.ids.size
+                if (q.total != null && position >= q.total) break
+            }
+            if (newState != null) store.putSetting(stateKey, newState)
+            store.putSetting(filledKey, windowStart.toString())
         }
         reviewReplies(account, fresh)
-        return fresh
+        return Pulled(fresh, arrived)
     }
 
     private suspend fun storeJmap(
@@ -336,7 +397,7 @@ class MailSync(
     // POP3
     // ==========================================================================================
 
-    private suspend fun syncPop3(account: Account): List<MessageHeader> {
+    private suspend fun syncPop3(account: Account): Pulled {
         val pop = connector.pop3(account)
         try {
             val inbox = store.upsertMailboxes(account.id, listOf(Mailbox(accountId = account.id, remoteId = "INBOX", name = "Inbox", role = MailboxRole.INBOX)), removeOthers = false)
@@ -349,7 +410,9 @@ class MailSync(
             val sizes = pop.sizes()
             val fresh = ArrayList<MessageHeader>()
             val now = clock.now()
-            for ((number, id) in uidl.entries.filter { it.value !in known }.sortedByDescending { it.key }.take(MAX_INITIAL)) {
+            val missing = uidl.entries.filter { it.value !in known }.sortedByDescending { it.key }
+            val first = inbox.lastSyncAt == 0L
+            for ((number, id) in missing.take(MAX_INITIAL)) {
                 val size = sizes[number] ?: 0
                 val full = account.sync.prefetchBodies && size < 2_000_000
                 val raw = if (full) pop.retrieve(number) else pop.top(number, 60)
@@ -361,7 +424,10 @@ class MailSync(
                 analyzeAndStore(account, stored, body)
                 fresh += stored
             }
-            return fresh
+            // Until everything has been here once, nothing counts as having just arrived.
+            if (missing.size <= MAX_INITIAL) store.updateMailboxCursor(inbox.id, 0, 0, 0, null, now)
+            val windowStart = windowStart(account)
+            return Pulled(fresh, if (first) emptyList() else fresh.filter { it.receivedAt >= windowStart })
         } finally {
             pop.quit()
         }
@@ -469,6 +535,7 @@ class MailSync(
     /** Raw bytes of one part (attachment, inline image), decoded from its transfer encoding. */
     suspend fun fetchPart(messageId: Long, part: PartInfo): ByteArray? {
         val h = store.header(messageId) ?: return null
+        store.localRaw(messageId)?.let { raw -> return MimeParser.parse(raw).root.walk().firstOrNull { it.partId == part.partId }?.body }
         val account = store.account(h.accountId) ?: return null
         return when (account.protocol) {
             IncomingProtocol.IMAP -> {
@@ -494,6 +561,7 @@ class MailSync(
     /** The whole message as RFC 5322 bytes — for "show original", export to .eml, and forward-as-attachment. */
     suspend fun fetchRaw(messageId: Long): ByteArray? {
         val h = store.header(messageId) ?: return null
+        store.localRaw(messageId)?.let { return it }
         val account = store.account(h.accountId) ?: return null
         return when (account.protocol) {
             IncomingProtocol.IMAP -> {
@@ -604,6 +672,8 @@ class MailSync(
         const val DAY = 86_400_000L
         private const val MAX_TEXT_PART = 768L * 1024
         private const val MAX_INITIAL = 5000
+        private const val RECENT_DAYS = 90L
+        private const val JMAP_FILLED = "jmap.filledSince."
 
         internal fun decodePart(raw: ByteArray, encoding: String?, charset: String?): String {
             val bytes = TransferEncoding.decode(raw, encoding)

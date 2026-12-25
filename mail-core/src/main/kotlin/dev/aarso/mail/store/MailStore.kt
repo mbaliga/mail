@@ -32,7 +32,29 @@ internal object Labels {
 
 data class QueuedOp(val id: Long, val accountId: Long, val op: PendingOp, val attempts: Int, val lastError: String?)
 
-data class OutboxItem(val id: Long, val draft: Draft, val state: String, val sendAt: Long, val attempts: Int, val lastError: String?)
+data class OutboxItem(
+    val id: Long, val draft: Draft, val state: String, val sendAt: Long, val attempts: Int, val lastError: String?,
+    /** Fixed at the first attempt, so a second one is recognisably the same message. */
+    val messageId: String? = null,
+    /** When the server took it. 0 until then. */
+    val acceptedAt: Long = 0,
+)
+
+/** Where an outgoing message is. The names are what the database holds. */
+object OutboxState {
+    /** Waiting for its time, or for a connection. */
+    const val QUEUED = "QUEUED"
+    /** Being prepared: nothing the server could act on has been handed over. */
+    const val PREPARING = "PREPARING"
+    /** Handed over; the server's answer is not in yet. */
+    const val SENDING = "SENDING"
+    /** Handed over, and the answer never came. Only a person can say whether to send it again. */
+    const val UNSURE = "UNSURE"
+    /** Certainly not sent. */
+    const val FAILED = "FAILED"
+    /** Sent; the copy for the Sent folder is still to be filed. */
+    const val FILING = "FILING"
+}
 
 data class Reminder(val id: Long, val messageId: Long, val kind: String, val dueAt: Long, val note: String?)
 
@@ -109,6 +131,8 @@ class MailStore(driver: SQLiteDriver, path: String, val text: dev.aarso.mail.sea
         exec("DELETE FROM pending_op WHERE account_id = ?", id)
         exec("DELETE FROM outbox WHERE account_id = ?", id)
         exec("DELETE FROM draft WHERE account_id = ?", id)
+        // Ids are reused: the next account must not start from this one's place.
+        for (k in ACCOUNT_KEYS) exec("DELETE FROM setting WHERE key = ?", k + id)
         exec("DELETE FROM account WHERE id = ?", id)
     }
 
@@ -117,14 +141,14 @@ class MailStore(driver: SQLiteDriver, path: String, val text: dev.aarso.mail.sea
     // ------------------------------------------------------------------------------------------
 
     private val mailboxColumns = "id, account_id, remote_id, name, delimiter, role, selectable, subscribed, sync_enabled, " +
-        "uid_validity, uid_next, highest_modseq, sync_state, total, unread, last_sync_at, sort_order"
+        "uid_validity, uid_next, highest_modseq, sync_state, total, unread, last_sync_at, sort_order, filled_since"
 
     private fun mapMailbox(r: Row) = Mailbox(
         id = r.long(0), accountId = r.long(1), remoteId = r.text(2), name = r.text(3), delimiter = r.textOrNull(4)?.firstOrNull(),
         role = runCatching { MailboxRole.valueOf(r.text(5)) }.getOrDefault(MailboxRole.NONE),
         selectable = r.bool(6), subscribed = r.bool(7), syncEnabled = r.bool(8),
         uidValidity = r.long(9), uidNext = r.long(10), highestModSeq = r.long(11), syncState = r.textOrNull(12),
-        totalCount = r.int(13), unreadCount = r.int(14), lastSyncAt = r.long(15), sortOrder = r.int(16),
+        totalCount = r.int(13), unreadCount = r.int(14), lastSyncAt = r.long(15), sortOrder = r.int(16), filledSince = r.long(17),
     )
 
     suspend fun mailboxes(accountId: Long? = null): List<Mailbox> = db.read {
@@ -169,11 +193,11 @@ class MailStore(driver: SQLiteDriver, path: String, val text: dev.aarso.mail.sea
         query("SELECT $mailboxColumns FROM mailbox WHERE account_id = ? ORDER BY sort_order, name", accountId, map = ::mapMailbox)
     }
 
-    suspend fun updateMailboxCursor(id: Long, uidValidity: Long, uidNext: Long, highestModSeq: Long, syncState: String?, at: Long) =
+    suspend fun updateMailboxCursor(id: Long, uidValidity: Long, uidNext: Long, highestModSeq: Long, syncState: String?, at: Long, filledSince: Long? = null) =
         db.write(setOf("mailbox")) {
             exec(
-                "UPDATE mailbox SET uid_validity = ?, uid_next = ?, highest_modseq = ?, sync_state = ?, last_sync_at = ? WHERE id = ?",
-                uidValidity, uidNext, highestModSeq, syncState, at, id,
+                "UPDATE mailbox SET uid_validity = ?, uid_next = ?, highest_modseq = ?, sync_state = ?, last_sync_at = ?, filled_since = COALESCE(?, filled_since) WHERE id = ?",
+                uidValidity, uidNext, highestModSeq, syncState, at, filledSince, id,
             )
         }
 
@@ -185,7 +209,7 @@ class MailStore(driver: SQLiteDriver, path: String, val text: dev.aarso.mail.sea
     suspend fun resetMailbox(id: Long) = db.write(setOf("mailbox", "message")) {
         exec("DELETE FROM message_fts WHERE rowid IN (SELECT id FROM message WHERE mailbox_id = ?)", id)
         exec("DELETE FROM message WHERE mailbox_id = ?", id)
-        exec("UPDATE mailbox SET uid_validity = 0, uid_next = 0, highest_modseq = 0, sync_state = NULL WHERE id = ?", id)
+        exec("UPDATE mailbox SET uid_validity = 0, uid_next = 0, highest_modseq = 0, sync_state = NULL, last_sync_at = 0, filled_since = 0 WHERE id = ?", id)
     }
 
     /** Recount totals from the message table (after a sync pass), so Places shows true numbers. */
@@ -428,6 +452,33 @@ class MailStore(driver: SQLiteDriver, path: String, val text: dev.aarso.mail.sea
             exec("DELETE FROM message WHERE id IN ($list)")
         }
     }
+
+    /**
+     * Drop the phone's copy of mail received before [before]. The server keeps its own. What a person marked to keep in
+     * sight stays (starred, pinned, snoozed, waiting for an answer), and so does what exists only here.
+     */
+    suspend fun forgetOlder(accountId: Long, before: Long): Int = db.write(setOf("message", "message_fts", "mailbox", "body")) {
+        val old = "account_id = ? AND received_at > 0 AND received_at < ? AND pinned = 0 AND snoozed_until = 0 AND (flags & 2) = 0 " +
+            "AND (uid > 0 OR remote_id IS NOT NULL) AND id NOT IN (SELECT message_id FROM reminder WHERE done = 0) AND id NOT IN (SELECT message_id FROM local_raw)"
+        exec("DELETE FROM message_fts WHERE rowid IN (SELECT id FROM message WHERE $old)", accountId, before)
+        exec("DELETE FROM message WHERE $old", accountId, before)
+        val gone = changes()
+        exec("UPDATE mailbox SET filled_since = ? WHERE account_id = ? AND filled_since > 0 AND filled_since < ?", before, accountId, before)
+        gone
+    }
+
+    /** Whether the server has shown this message anywhere but Drafts: proof that it went out. */
+    suspend fun onServer(accountId: Long, messageId: String): Boolean = db.read {
+        scalarLong(
+            """SELECT 1 FROM message m JOIN mailbox mb ON mb.id = m.mailbox_id
+               WHERE m.account_id = ? AND m.message_id = ? AND (m.uid > 0 OR m.remote_id IS NOT NULL) AND mb.role != 'DRAFTS' LIMIT 1""",
+            accountId, messageId,
+        ) != null
+    }
+
+    /** The whole of a sent message that has no server folder to be fetched from. */
+    suspend fun saveLocalRaw(id: Long, raw: ByteArray) = db.write(setOf("message")) { exec("INSERT OR REPLACE INTO local_raw(message_id, raw) VALUES (?, ?)", id, raw) }
+    suspend fun localRaw(id: Long): ByteArray? = db.read { queryOne("SELECT raw FROM local_raw WHERE message_id = ?", id) { it.blob(0) } }
 
     // ---- optimistic local mutations (each mirrored by a PendingOp) ----
 
@@ -687,14 +738,51 @@ class MailStore(driver: SQLiteDriver, path: String, val text: dev.aarso.mail.sea
     }
 
     suspend fun outbox(): List<OutboxItem> = db.read {
-        query("SELECT id, draft, state, send_at, attempts, last_error FROM outbox ORDER BY send_at, id") { r ->
-            OutboxItem(r.long(0), json.decodeFromString(Draft.serializer(), r.text(1)), r.text(2), r.long(3), r.int(4), r.textOrNull(5))
+        query("SELECT id, draft, state, send_at, attempts, last_error, message_id, accepted_at FROM outbox ORDER BY send_at, id") { r ->
+            OutboxItem(r.long(0), json.decodeFromString(Draft.serializer(), r.text(1)), r.text(2), r.long(3), r.int(4), r.textOrNull(5), r.textOrNull(6), r.long(7))
         }
     }
 
     fun observeOutbox(): Flow<List<OutboxItem>> = db.observe(setOf("outbox")) { outbox() }
 
-    suspend fun dueOutgoing(now: Long): List<OutboxItem> = outbox().filter { it.state == "QUEUED" && it.sendAt <= now }
+    suspend fun dueOutgoing(now: Long, state: String = OutboxState.QUEUED): List<OutboxItem> = outbox().filter { it.state == state && it.sendAt <= now }
+
+    /** Take a queued message for sending. False when it was taken back meanwhile, so it cannot be both edited and sent. */
+    suspend fun claimOutgoing(id: Long, messageId: String): Boolean = db.write(setOf("outbox")) {
+        exec("UPDATE outbox SET state = '${OutboxState.PREPARING}', message_id = COALESCE(message_id, ?) WHERE id = ? AND state = '${OutboxState.QUEUED}'", messageId, id)
+        changes() > 0
+    }
+
+    /** Back into Drafts in one step, from any state in which it is not on its way. Null when it is, or is gone. */
+    suspend fun takeBackOutgoing(id: Long, now: Long): Draft? = db.write(setOf("outbox", "draft")) {
+        val item = queryOne("SELECT draft FROM outbox WHERE id = ? AND state IN ($AT_REST)", id) { json.decodeFromString(Draft.serializer(), it.text(0)) }
+        if (item == null) null else {
+            val d = item.copy(id = 0, sendAt = 0, updatedAt = now, automatic = false)
+            val draftId = insert("INSERT INTO draft(account_id, json, updated_at) VALUES (?, ?, ?)", d.accountId, "{}", now)
+            exec("UPDATE draft SET json = ? WHERE id = ?", json.encodeToString(Draft.serializer(), d.copy(id = draftId)), draftId)
+            exec("DELETE FROM outbox WHERE id = ?", id)
+            d.copy(id = draftId)
+        }
+    }
+
+    /** Send one that stopped once more: the same message, under the same Message-ID. */
+    suspend fun requeueOutgoing(id: Long, now: Long): Boolean = db.write(setOf("outbox")) {
+        exec("UPDATE outbox SET state = '${OutboxState.QUEUED}', attempts = 0, last_error = NULL, send_at = ? WHERE id = ? AND state IN ('${OutboxState.FAILED}', '${OutboxState.UNSURE}')", now, id)
+        changes() > 0
+    }
+
+    /** Drop one the person no longer wants sent. */
+    suspend fun discardOutgoing(id: Long): Boolean = db.write(setOf("outbox")) {
+        exec("DELETE FROM outbox WHERE id = ? AND state IN ($AT_REST)", id)
+        changes() > 0
+    }
+
+    /** The server has it: from here on it is never sent again. [raw] is the copy still to be filed. */
+    suspend fun acceptedOutgoing(id: Long, raw: ByteArray, at: Long) = db.write(setOf("outbox")) {
+        exec("UPDATE outbox SET state = '${OutboxState.FILING}', raw = ?, accepted_at = ?, attempts = 0, last_error = NULL, send_at = ? WHERE id = ?", raw, at, at, id)
+    }
+
+    suspend fun outgoingRaw(id: Long): ByteArray? = db.read { queryOne("SELECT raw FROM outbox WHERE id = ?", id) { it.blob(0) } }
 
     suspend fun setOutboxState(id: Long, state: String, error: String? = null, retryAt: Long? = null) = db.write(setOf("outbox")) {
         if (retryAt != null) exec("UPDATE outbox SET state = ?, last_error = ?, attempts = attempts + 1, send_at = ? WHERE id = ?", state, error, retryAt, id)
@@ -804,6 +892,10 @@ class MailStore(driver: SQLiteDriver, path: String, val text: dev.aarso.mail.sea
     }
 
     private companion object {
+        /** States in which a message is not on its way, so a person may take it back or drop it. */
+        const val AT_REST = "'${OutboxState.QUEUED}', '${OutboxState.FAILED}', '${OutboxState.UNSURE}'"
+        /** Settings kept per account: prefix + account id. */
+        val ACCOUNT_KEYS = listOf("jmap.emailState.", "jmap.filledSince.", "sync.kept.", "autoreply.")
         const val INDEX_VERSION_KEY = "search.index.version"
         const val INDEX_CURSOR_KEY = "search.index.cursor"
     }

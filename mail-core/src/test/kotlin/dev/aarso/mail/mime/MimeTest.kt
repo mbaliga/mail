@@ -10,6 +10,18 @@ import org.junit.Test
 
 class MimeTest {
 
+    @Test fun `an address still being typed is taken in, or stops the send`() {
+        val ann = listOf(dev.aarso.mail.model.EmailAddress("ann@example.net"))
+        fun take(typed: String) = AddressParser.takeTyped(ann, typed)?.map { it.address }
+        assertEquals(listOf("ann@example.net"), take("  "))
+        assertEquals(listOf("ann@example.net", "bob@example.net"), take("bob@example.net"))
+        assertEquals(listOf("ann@example.net", "bob@example.net", "cy@example.net"), take("Bob <bob@example.net>; cy@example.net"))
+        assertEquals(listOf("ann@example.net"), take("Ann@example.net"))
+        assertEquals(null, take("bob"))
+        assertEquals(null, take("bob@"))
+        assertEquals(null, take("bob@example.net, cy"))
+    }
+
     private fun msg(s: String) = s.trimIndent().replace("\n", "\r\n").toByteArray(Charsets.UTF_8)
 
     @Test fun `encoded words decode across charsets and adjacent words join`() {

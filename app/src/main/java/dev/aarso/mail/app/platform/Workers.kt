@@ -139,11 +139,12 @@ class FlushWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
 class OutboxWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     // Another message queued now replaces this run. One already on its way to the server is finished first:
-    // stopped halfway it would stay "sending" for good, sent or not.
+    // stopped halfway, nobody would know whether it went.
     override suspend fun doWork(): Result = withContext(NonCancellable) {
         val g = applicationContext.graph
         val result = g.outbox.sendDue()
         for ((item, error) in result.failed) g.notifier.notifySendFailed(item.draft.subject.ifBlank { "(no subject)" }, error)
+        for (item in result.unsure) g.notifier.notifySendUnsure(item.draft.subject.ifBlank { "(no subject)" })
         g.scheduleOutbox()
         Result.success()
     }

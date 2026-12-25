@@ -29,11 +29,13 @@ import dev.aarso.mail.model.Draft
 import dev.aarso.mail.model.MessageHeader
 import dev.aarso.mail.model.SecretRef
 import dev.aarso.mail.net.TransportFactory
+import dev.aarso.mail.rules.AutoReplyLimit
 import dev.aarso.mail.rules.RuleEffects
 import dev.aarso.mail.rules.RuleEngine
 import dev.aarso.mail.search.MailSearch
 import dev.aarso.mail.select.SelectionEngine
 import dev.aarso.mail.store.MailStore
+import dev.aarso.mail.store.OutboxState
 import dev.aarso.mail.sync.AccountConnector
 import dev.aarso.mail.sync.MailActions
 import dev.aarso.mail.sync.MailSync
@@ -161,20 +163,29 @@ class AppGraph(val context: Context) {
 
     // ---- rules ----
 
+    private val replyLimit = AutoReplyLimit(store)
     private val effects = object : RuleEffects {
         override suspend fun forward(message: MessageHeader, to: String) {
             val account = store.account(message.accountId) ?: return
-            val d = Drafts.forward(account, message, sync.fetchBody(message.id), emptyList())
-            send(d.copy(to = listOf(dev.aarso.mail.model.EmailAddress(to))), undoSeconds = 0)
+            val wanted = message.parts.filter { it.isAttachment }
+            val atts = wanted.mapNotNull { p ->
+                val bytes = runCatching { sync.fetchPart(message.id, p) }.getOrNull() ?: return@mapNotNull null
+                files.stage(bytes, p.fileName ?: "attachment", p.mimeType)
+            }
+            val d = Drafts.forward(account, message, sync.fetchBody(message.id), atts)
+            // Nobody is watching a rule run, so the message itself says when something is missing from it.
+            val missing = if (atts.size < wanted.size) "(${wanted.size - atts.size} of ${wanted.size} attachments could not be included.)\n" else ""
+            send(d.copy(to = listOf(dev.aarso.mail.model.EmailAddress(to)), textBody = missing + d.textBody), undoSeconds = 0)
         }
 
         override suspend fun autoReply(message: MessageHeader, subjectPrefix: String, body: String) {
             // Never answer machines, lists, or myself — that is how mail loops start.
             if (message.isBulk || message.isAutomated) return
             val account = store.account(message.accountId) ?: return
-            if (message.from?.normalized in account.myAddresses) return
+            val who = message.from?.normalized ?: return
+            if (who in account.myAddresses || !replyLimit.allow(account.id, who)) return
             val d = Drafts.reply(account, message, null, all = false)
-            send(d.copy(subject = subjectPrefix.ifBlank { "Re:" } + " " + Drafts.baseSubject(message.subject), textBody = body), undoSeconds = 0)
+            send(d.copy(automatic = true, subject = subjectPrefix.ifBlank { "Re:" } + " " + Drafts.baseSubject(message.subject), textBody = body), undoSeconds = 0)
         }
 
         override suspend fun summarize(messages: List<MessageHeader>) {
@@ -257,6 +268,7 @@ class AppGraph(val context: Context) {
         }
         scope.launch {
             // First run of a new process: anything due while we were dead goes out / comes back now.
+            settleOutbox()
             runReminders()
             scheduleOutbox()
         }
@@ -280,6 +292,7 @@ class AppGraph(val context: Context) {
         // If a server script was switched off elsewhere, the phone takes those rules back (checked at most hourly per account).
         val now = System.currentTimeMillis()
         for (a in store.accounts()) if (now - (lastSieveCheck[a.id] ?: 0L) > 3_600_000L) { lastSieveCheck[a.id] = now; runCatching { sieve.stillActive(a) } }
+        settleOutbox()
         runReminders()
         runCatching { rules.runScheduled() }
         scheduleOutbox()
@@ -313,8 +326,13 @@ class AppGraph(val context: Context) {
         store.nextReminderAt()?.let { Work.remindAt(context, it) }
     }
 
+    /** Messages an earlier process left halfway: the certain ones go again, the uncertain ones wait for the person, who is told. */
+    private suspend fun settleOutbox() {
+        runCatching { outbox.recover() }.getOrNull()?.forEach { notifier.notifySendUnsure(it.draft.subject.ifBlank { "(no subject)" }) }
+    }
+
     suspend fun scheduleOutbox() {
-        store.outbox().filter { it.state == "QUEUED" }.minOfOrNull { it.sendAt }?.let { Work.sendAt(context, it) }
+        store.outbox().filter { it.state == OutboxState.QUEUED || it.state == OutboxState.FILING }.minOfOrNull { it.sendAt }?.let { Work.sendAt(context, it) }
     }
 
     /** Queue a message; it leaves after the undo window (or at its scheduled time). Returns the outbox id. */

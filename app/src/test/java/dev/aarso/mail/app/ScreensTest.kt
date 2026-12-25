@@ -433,6 +433,35 @@ class ScreensTest {
         rule.waitUntil(20_000) { runBlocking { graph.store.drafts().isEmpty() } }
     }
 
+    /** An address typed but not yet turned into a chip counts when Send is pressed; something that is no address stops it. */
+    @Test fun anAddressStillBeingTypedIsSentTo() {
+        val account = runBlocking { graph.store.accounts().first() }
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        show("compose-typed", waitFor = "The gate") { if (open.value) ComposeScreen(Drafts.new(account).copy(subject = "Gate", textBody = "The gate is open")) { open.value = false } }
+        fun to() = rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0]
+        to().performTextInput("bob")
+        rule.onNodeWithText("Send").performClick()
+        rule.waitForIdle()
+        assertTrue("still writing", open.value)
+        to().performTextInput("@example.net")
+        rule.onNodeWithText("Send").performClick()
+        rule.waitUntil(20_000) { runBlocking { graph.store.outbox().isNotEmpty() } }
+        assertEquals(listOf("bob@example.net"), runBlocking { graph.store.outbox().single().draft.to.map { it.address } })
+    }
+
+    @Test fun aMessageThatStoppedOffersWhatCanBeDone() {
+        val id = runBlocking {
+            val account = graph.store.accounts().first()
+            val d = Drafts.new(account, to = listOf(EmailAddress("priya@example.com", "Priya Raman"))).copy(subject = "Lease", textBody = "Signed")
+            graph.store.enqueueOutgoing(d, 0, 0).also { graph.store.setOutboxState(it, dev.aarso.mail.store.OutboxState.UNSURE) }
+        }
+        show("outbox-unsure", waitFor = "may have been sent") { dev.aarso.mail.app.ui.compose.OutboxScreen {} }
+        rule.onNodeWithText("Send again").assertIsDisplayed()
+        rule.onNodeWithText("Edit").assertIsDisplayed()
+        rule.onNodeWithText("Discard").performClick()
+        rule.waitUntil(20_000) { runBlocking { graph.store.outbox().none { it.id == id } } }
+    }
+
     @Test fun scheduledRulesGetAPeriodicJobThatFollowsThem() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val wm = androidx.work.WorkManager.getInstance(app)

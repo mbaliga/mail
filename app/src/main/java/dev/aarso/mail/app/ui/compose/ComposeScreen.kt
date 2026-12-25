@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import dev.aarso.mail.ai.MailAi
 import dev.aarso.mail.ai.RewriteStyle
 import dev.aarso.mail.ai.Sensitivity
@@ -106,6 +107,10 @@ fun ComposeScreen(initial: Draft, onClose: () -> Unit) {
     var shot by remember { mutableStateOf<AttachSuggestions.Screenshot?>(null) }
     var clip by remember { mutableStateOf<AttachSuggestions.Clip?>(null) }
     val dismissed = remember { mutableStateListOf<String>() }
+    // What stands in To, Cc and Bcc but is not a recipient yet, by field.
+    val typed = remember { mutableStateMapOf<String, String>() }
+    /** The people in [field], with what is still being typed there; null when that is not an address. */
+    fun people(field: String, chosen: List<EmailAddress>) = AddressParser.takeTyped(chosen, typed[field].orEmpty())
 
     // What is worth offering right now. Re-checked whenever the person comes back to this screen,
     // which is exactly when "I just took a screenshot / copied something" has happened.
@@ -175,7 +180,7 @@ fun ComposeScreen(initial: Draft, onClose: () -> Unit) {
     // Closing, sending and discarding all leave this page, and [scope] ends with it. Their last writes run in the
     // app's own scope, or the message could vanish between here and the outbox.
     fun close() {
-        val d = draft
+        val d = draft.copy(to = people("To", draft.to) ?: draft.to, cc = people("Cc", draft.cc) ?: draft.cc, bcc = people("Bcc", draft.bcc) ?: draft.bcc)
         g.scope.launch {
             if (!sent && (d.textBody.isNotBlank() || d.subject.isNotBlank() || d.to.isNotEmpty())) g.store.saveDraft(d.copy(updatedAt = System.currentTimeMillis()))
         }
@@ -184,9 +189,13 @@ fun ComposeScreen(initial: Draft, onClose: () -> Unit) {
     BackHandler { close() }
 
     fun send(at: Long = 0) {
-        if (draft.to.isEmpty() && draft.cc.isEmpty() && draft.bcc.isEmpty()) { app.say("Add someone to send to"); return }
+        fun stop(field: String) = app.say("“${typed[field].orEmpty().trim()}” in $field isn't an address")
+        val to = people("To", draft.to) ?: return stop("To")
+        val cc = people("Cc", draft.cc) ?: return stop("Cc")
+        val bcc = people("Bcc", draft.bcc) ?: return stop("Bcc")
+        if (to.isEmpty() && cc.isEmpty() && bcc.isEmpty()) { app.say("Add someone to send to"); return }
         sent = true
-        val d = draft.copy(sendAt = at)
+        val d = draft.copy(to = to, cc = cc, bcc = bcc, sendAt = at)
         val undo = if (at > 0) 0 else settings.undoSendSeconds
         g.scope.launch {
             val id = g.send(d, undo)
@@ -238,10 +247,10 @@ fun ComposeScreen(initial: Draft, onClose: () -> Unit) {
                 }
             }
             Hairline()
-            RecipientField("To", draft.to, { draft = draft.copy(to = it) }, trailing = { if (!showCc) TextAction("Cc Bcc", Palette.SheetInkDim, { showCc = true }) })
+            RecipientField("To", draft.to, { draft = draft.copy(to = it) }, typed["To"].orEmpty(), { typed["To"] = it }, trailing = { if (!showCc) TextAction("Cc Bcc", Palette.SheetInkDim, { showCc = true }) })
             if (showCc) {
-                RecipientField("Cc", draft.cc, { draft = draft.copy(cc = it) })
-                RecipientField("Bcc", draft.bcc, { draft = draft.copy(bcc = it) })
+                RecipientField("Cc", draft.cc, { draft = draft.copy(cc = it) }, typed["Cc"].orEmpty(), { typed["Cc"] = it })
+                RecipientField("Bcc", draft.bcc, { draft = draft.copy(bcc = it) }, typed["Bcc"].orEmpty(), { typed["Bcc"] = it })
             }
             LineField(draft.subject, { draft = draft.copy(subject = it) }, "Subject", style = Type.body)
 
@@ -327,15 +336,21 @@ fun ComposeScreen(initial: Draft, onClose: () -> Unit) {
 
 /** Addresses as chips; typing shows people you have actually written to first. */
 @Composable
-private fun RecipientField(label: String, recipients: List<EmailAddress>, onChange: (List<EmailAddress>) -> Unit, trailing: @Composable () -> Unit = {}) {
+private fun RecipientField(
+    label: String,
+    recipients: List<EmailAddress>,
+    onChange: (List<EmailAddress>) -> Unit,
+    text: String,
+    onText: (String) -> Unit,
+    trailing: @Composable () -> Unit = {},
+) {
     val app = LocalApp.current
-    var text by remember { mutableStateOf("") }
     val suggestions by produceState(emptyList<Contact>(), text) {
         value = if (text.length >= 1) app.graph.store.suggestContacts(text.trim(), 6) else emptyList()
     }
     fun commit(raw: String) {
         val parsed = AddressParser.parseList(raw).filter { it.address.contains('@') }
-        if (parsed.isNotEmpty()) { onChange((recipients + parsed).distinctBy { it.normalized }); text = "" }
+        if (parsed.isNotEmpty()) { onChange((recipients + parsed).distinctBy { it.normalized }); onText("") }
     }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -345,7 +360,7 @@ private fun RecipientField(label: String, recipients: List<EmailAddress>, onChan
                 Box(Modifier.weight(1f).widthIn(min = 120.dp).padding(vertical = 6.dp)) {
                     BasicTextField(
                         value = text,
-                        onValueChange = { t -> if (t.endsWith(",") || t.endsWith(";") || t.endsWith(" ") && t.trim().contains('@')) commit(t.trimEnd(',', ';', ' ')) else text = t },
+                        onValueChange = { t -> if (t.endsWith(",") || t.endsWith(";") || t.endsWith(" ") && t.trim().contains('@')) commit(t.trimEnd(',', ';', ' ')) else onText(t) },
                         singleLine = true,
                         textStyle = Type.body.copy(color = Palette.SheetInk),
                         cursorBrush = SolidColor(Palette.Navy),
@@ -358,7 +373,7 @@ private fun RecipientField(label: String, recipients: List<EmailAddress>, onChan
             trailing()
         }
         for (c in suggestions) {
-            Row(Modifier.fillMaxWidth().clickable { onChange((recipients + EmailAddress(c.address, c.name)).distinctBy { it.normalized }); text = "" }.padding(start = 56.dp, top = 6.dp, bottom = 6.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { onChange((recipients + EmailAddress(c.address, c.name)).distinctBy { it.normalized }); onText("") }.padding(start = 56.dp, top = 6.dp, bottom = 6.dp)) {
                 Text(c.name ?: c.address, style = Type.body, modifier = Modifier.weight(1f), maxLines = 1)
                 if (c.name != null) Text(c.address, style = Type.small.copy(color = Palette.SheetInkDim), maxLines = 1)
             }

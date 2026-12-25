@@ -182,10 +182,18 @@ class MainActivity : ComponentActivity(), ActivityBridge {
                 val streams: List<Uri> = if (intent.action == Intent.ACTION_SEND) {
                     listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
                 } else intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-                val atts: List<DraftAttachment> = streams.mapNotNull { runCatching { graph.files.describe(it) }.getOrNull() }
                 val to = intent.getStringArrayExtra(Intent.EXTRA_EMAIL).orEmpty().map { dev.aarso.mail.model.EmailAddress(it) }
                 val d = Drafts.new(a, to = to, subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty(), body = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
-                state.compose(d.copy(attachments = atts, cc = intent.getStringArrayExtra(Intent.EXTRA_CC).orEmpty().map { dev.aarso.mail.model.EmailAddress(it) }))
+                val cc = intent.getStringArrayExtra(Intent.EXTRA_CC).orEmpty().map { dev.aarso.mail.model.EmailAddress(it) }
+                lifecycleScope.launch {
+                    // Leave to read a shared file ends with this screen, and the message may go out much later: copy it now.
+                    val atts: List<DraftAttachment> = streams.mapNotNull { uri ->
+                        val about = runCatching { graph.files.describe(uri) }.getOrNull()
+                        graph.files.stageFrom(uri, about?.fileName ?: "attachment", about?.mimeType ?: "application/octet-stream")
+                    }
+                    if (atts.size < streams.size) state.say("Couldn't read ${streams.size - atts.size} of ${streams.size} files. They are not in this message.")
+                    state.compose(d.copy(attachments = atts, cc = cc))
+                }
             }
         }
     }
