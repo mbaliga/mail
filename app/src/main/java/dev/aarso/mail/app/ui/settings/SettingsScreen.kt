@@ -54,7 +54,9 @@ import dev.aarso.mail.digest.DigestBuilder
 import dev.aarso.mail.digest.DigestWindow
 import dev.aarso.mail.model.Account
 import dev.aarso.mail.model.Category
+import dev.aarso.mail.model.IncomingProtocol
 import dev.aarso.mail.model.NotifyLevel
+import dev.aarso.mail.model.SyncPolicy
 import kotlinx.coroutines.launch
 
 @Composable
@@ -107,6 +109,8 @@ fun SettingsScreen(onBack: () -> Unit) {
             SectionLabel("Home")
             ChoiceRow("New mail since", DigestWindow.entries, s.digestWindow, { it.phrase }, { w -> g.updateSettings { it.copy(digestWindow = w) } })
             SwitchRow("One-line summaries", s.tldr, { v -> g.updateSettings { it.copy(tldr = v) } }, subtitle = "Who wants what, instead of sender and subject")
+            SwitchRow("Assistant looks through new mail by itself", s.assistantAuto, { v -> g.updateSettings { it.copy(assistantAuto = v) } },
+                subtitle = "On this phone only, at most every six hours; it leaves suggestions and never acts on its own")
             if (saved.isNotEmpty()) {
                 Text("Your views as home tabs", style = Type.body, modifier = Modifier.padding(top = 8.dp))
                 FlowRow(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -127,6 +131,16 @@ fun SettingsScreen(onBack: () -> Unit) {
             // ---- sending ----
             SectionLabel("Sending")
             ChoiceRow("Undo send window", listOf(0, 5, 10, 20, 30), s.undoSendSeconds, { if (it == 0) "Off" else "$it s" }, { v -> g.updateSettings { it.copy(undoSendSeconds = v) } })
+            SwitchRow("Offer what I just copied", s.suggestClipboard, { v -> g.updateSettings { it.copy(suggestClipboard = v) } },
+                subtitle = "While writing, suggests attaching or using the clipboard. Only its type and age are looked at until you accept.")
+            if (g.attachSuggestions.screenshotsPossible) SwitchRow("Offer my latest screenshot", s.suggestScreenshots, { v ->
+                if (!v) g.updateSettings { it.copy(suggestScreenshots = false) }
+                else scope.launch {
+                    // Reading screenshots needs photo access; without it the switch stays off.
+                    val ok = runCatching { bridge.requestPermission(android.Manifest.permission.READ_MEDIA_IMAGES) }.getOrDefault(false)
+                    if (ok) g.updateSettings { it.copy(suggestScreenshots = true) } else app.say("Photo access is needed to see screenshots")
+                }
+            }, subtitle = "While writing, suggests attaching a screenshot you just took. Asks for access to your photos.")
 
             // ---- notifications ----
             SectionLabel("Notifications")
@@ -174,6 +188,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             SectionLabel("About")
             Text("You've got Mail ${BuildConfig.VERSION_NAME}", style = Type.body)
             Text("IMAP, POP3, JMAP and SMTP, written for this app. Your mail and keys stay on this phone; cloud models see only what you allow.", style = Type.small.copy(color = Palette.SheetInkDim))
+            TextAction("Privacy policy", Palette.Navy, { app.open(Screen.Privacy) })
             Text("Typeface: Hyle Grotesk Classic (SIL Open Font License).", style = Type.small.copy(color = Palette.SheetInkDim), modifier = Modifier.padding(top = 4.dp))
             if (BuildConfig.DEBUG) TextAction("Preview the crash screen", Palette.Navy, {
                 bridge.launch(com.asystemofcells.crashrecovery.CrashRecovery.previewIntent(g.context, "You've got Mail").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -183,10 +198,11 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
 
     removing?.let { a ->
-        ConfirmDialog("Remove ${a.email}?", "Its mail is deleted from this phone (not from the server), and its saved password is forgotten.", "Remove", { removing = null }) {
+        ConfirmDialog("Remove ${a.email}?", "Its mail, drafts and the people known only from it are deleted from this phone, and its saved password is forgotten. Nothing is deleted from the server.", "Remove", { removing = null }) {
             removing = null
             editing = null
             scope.launch {
+                runCatching { g.sieve.forget(a.id) }
                 g.secrets.delete(a.secret)
                 a.outgoingSecret?.let { g.secrets.delete(it) }
                 g.store.deleteAccount(a.id)
@@ -225,7 +241,12 @@ private fun AccountEditor(a: Account, onRemove: () -> Unit) {
         SwitchRow("Sync this account", a.enabled, { v -> save { it.copy(enabled = v) } })
         SwitchRow("Keep a connection open when instant mail is on", a.sync.push, { v -> save { it.copy(sync = it.sync.copy(push = v)) } })
         SwitchRow("Download messages for offline", a.sync.prefetchBodies, { v -> save { it.copy(sync = it.sync.copy(prefetchBodies = v)) } }, subtitle = "Summaries, codes and search work best with this on")
-        ChoiceRow("Keep on this phone", listOf(30, 90, 365, 3650), a.sync.windowDays, { if (it >= 3650) "Everything" else if (it >= 365) "1 year" else "$it days" }, { v -> save { it.copy(sync = it.sync.copy(windowDays = v)) } })
+        // A POP3 server cannot be asked for mail by date, so there everything it holds is kept.
+        if (a.protocol != IncomingProtocol.POP3) ChoiceRow(
+            "Keep on this phone", listOf(30, 90, 365, SyncPolicy.KEEP_EVERYTHING), a.sync.windowDays,
+            { if (it >= SyncPolicy.KEEP_EVERYTHING) "Everything" else if (it >= 365) "1 year" else "$it days" },
+            { v -> scope.launch { g.store.saveAccount(a.copy(sync = a.sync.copy(windowDays = v))); Work.syncNow(g.context, a.id) } },
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             TextAction("Sign in again", Palette.Navy, { app.open(Screen.AccountSetup(a.id)) })
             TextAction("Sync now", Palette.Navy, { Work.syncNow(g.context, a.id) })

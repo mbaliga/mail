@@ -13,9 +13,10 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// OAuth client ids are per-developer registrations, so they come from local.properties (or the
-// environment in CI) — never from the repository. Without them, Gmail and Microsoft accounts still
-// work with app passwords where the provider allows it; see README → "Sign-in setup".
+// Google and Microsoft sign-in need the app registered with each company once, so what a build knows
+// about them comes from local.properties (or the environment in CI) — never from the repository.
+// Without them Gmail asks for an app password and Microsoft accounts are shown as unavailable, rather
+// than offering a button that fails; see README → "Sign-in setup".
 val localProps = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
@@ -30,25 +31,30 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.aarso.mail"
+        applicationId = "com.asoc.youvegotmail"
         minSdk = 31
         targetSdk = 36
         versionCode = 1
         versionName = "1.0.0"
         // AppAuth's redirect receiver (Microsoft sign-in) listens on this scheme.
-        manifestPlaceholders["appAuthRedirectScheme"] = "dev.aarso.mail"
+        manifestPlaceholders["appAuthRedirectScheme"] = "com.asoc.youvegotmail"
         buildConfigField("boolean", "SPLIT_ON_DEVICE", splitOnDevice.toString())
-        buildConfigField("String", "MICROSOFT_CLIENT_ID", "\"${secretProp("MICROSOFT_CLIENT_ID")}\"")
+        // Google needs no id in the app (it matches the package and signing certificate), only the fact that it is registered.
+        buildConfigField("boolean", "GOOGLE_SIGN_IN", (secretProp("GOOGLE_SIGN_IN_ENABLED").trim() == "true").toString())
+        buildConfigField("String", "MICROSOFT_CLIENT_ID", "\"${secretProp("MICROSOFT_CLIENT_ID").trim()}\"")
         // Debug builds also carry x86_64 so emulators work; release is phones only (arm64).
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
+
+    // The privacy policy ships inside the app, from the same file that is published on the web.
+    sourceSets["main"].assets.srcDir(rootProject.file("docs/store/in-app"))
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Sideloadable release builds out of CI; a store build replaces this with a real key.
+            // Sideloadable release builds out of CI. The signed-release workflow strips this and signs with the upload key.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -94,7 +100,8 @@ android {
 kotlin { jvmToolchain(17) }
 
 // Release is for phones: leave the emulator ABI's native libraries (MediaPipe alone is 30 MB) out.
-androidComponents {
+// CI keeps them (-PemulatorAbi=true) for one build only, to start the shrunk release app on an emulator.
+if (providers.gradleProperty("emulatorAbi").orNull != "true") androidComponents {
     onVariants(selector().withBuildType("release")) { variant ->
         variant.packaging.jniLibs.excludes.add("**/x86_64/**")
     }

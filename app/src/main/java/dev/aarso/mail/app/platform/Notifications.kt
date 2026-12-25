@@ -156,14 +156,20 @@ class Notifier(private val context: Context) {
         runCatching { nm.notify(REMINDER_BASE + h.id.toInt(), b.build()) }
     }
 
-    fun notifySendFailed(subject: String, error: String) {
+    fun notifySendFailed(subject: String, error: String) = notifySend(SEND_FAILED, "Not sent: $subject", error)
+
+    fun notifySendUnsure(subject: String) =
+        notifySend(SEND_UNSURE, "May have been sent: $subject", "The connection was lost before the server answered. Check before sending it again.")
+
+    private fun notifySend(id: Int, title: String, text: String) {
         val b = NotificationCompat.Builder(context, CH_SEND)
             .setSmallIcon(R.drawable.ic_stat_mail)
-            .setContentTitle("Not sent: $subject")
-            .setContentText(error)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(context, 7, Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_OUTBOX), PendingIntent.FLAG_IMMUTABLE))
-        runCatching { nm.notify(SEND_FAILED, b.build()) }
+        runCatching { nm.notify(id, b.build()) }
     }
 
     fun syncNotification(accounts: Int) = NotificationCompat.Builder(context, CH_SYNC)
@@ -194,6 +200,7 @@ class Notifier(private val context: Context) {
         const val SUMMARY_BASE = 1_000_000
         const val REMINDER_BASE = 2_000_000
         const val SEND_FAILED = 3_000_001
+        const val SEND_UNSURE = 3_000_003
         const val SYNC_ID = 3_000_002
     }
 }

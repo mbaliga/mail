@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * A tiny in-memory IMAP4rev1 server for sync tests: real wire syntax, real MIME, synthesised
  * ENVELOPE and BODYSTRUCTURE. Supports what the sync engine uses on a plain (non-CONDSTORE) server:
- * LOGIN, LIST, SELECT/EXAMINE, UID SEARCH, UID FETCH, UID STORE, UID MOVE, APPEND, NOOP, LOGOUT.
+ * LOGIN, LIST, CREATE, SELECT/EXAMINE, UID SEARCH, UID FETCH, UID STORE, UID MOVE, APPEND, NOOP, LOGOUT.
  */
 class FakeImapServer {
     class Msg(val uid: Long, var flags: MutableSet<String>, val raw: ByteArray, val internalDate: String)
@@ -25,10 +25,18 @@ class FakeImapServer {
         "Trash" to Box("Trash", "\\Trash"),
     )
 
-    fun deliver(box: String, raw: String, flags: Set<String> = emptySet()): Long {
+    /** Answer SEARCH SINCE by date, as a real server does. Off, it returns the whole folder. */
+    var honoursSince = false
+    /** Hang up instead of answering the n-th header FETCH from now (1 = the next). 0 = never. */
+    var dropAtFetch = 0
+    var refuseAppend = false
+    private val imapDate = java.time.format.DateTimeFormatter.ofPattern("d-MMM-yyyy", java.util.Locale.ROOT)
+    private fun day(s: String) = java.time.LocalDate.parse(s.trim().substringBefore(' ').removePrefix("0"), imapDate)
+
+    fun deliver(box: String, raw: String, flags: Set<String> = emptySet(), date: String = "03-Nov-2026"): Long {
         val b = boxes.getValue(box)
         val uid = b.nextUid.getAndIncrement()
-        b.messages += Msg(uid, flags.toMutableSet(), raw.trimIndent().replace("\n", "\r\n").toByteArray(), "03-Nov-2026 10:00:00 +0000")
+        b.messages += Msg(uid, flags.toMutableSet(), raw.trimIndent().replace("\n", "\r\n").toByteArray(), "$date 10:00:00 +0000")
         return uid
     }
 
@@ -46,6 +54,11 @@ class FakeImapServer {
             upper.startsWith("LIST") -> {
                 boxes.values.forEach { b -> s.send("* LIST (${b.attrs}) \"/\" \"${b.name}\"") }
                 s.send("$tag OK list")
+            }
+            upper.startsWith("CREATE") -> {
+                val name = cmd.substringAfter(' ').trim().trim('"')
+                boxes[name] = Box(name, "")
+                s.send("$tag OK created")
             }
             upper.startsWith("SELECT") || upper.startsWith("EXAMINE") -> {
                 val name = cmd.substringAfter(' ').trim().trim('"').substringBefore(' ').trim('"')
@@ -71,12 +84,17 @@ class FakeImapServer {
                         val id = crit.substringAfter("Message-ID ").trim('"')
                         b.messages.filter { String(it.raw).contains(id) }.map { it.uid }
                     }
+                    honoursSince && crit.uppercase().startsWith("SINCE ") -> {
+                        val from = day(crit.substringAfter(' '))
+                        b.messages.filter { !day(it.internalDate).isBefore(from) }.map { it.uid }
+                    }
                     else -> b.messages.map { it.uid }
                 }
                 s.send("* SEARCH " + hits.joinToString(" "))
                 s.send("$tag OK search")
             }
             upper.startsWith("UID FETCH") -> {
+                if (dropAtFetch > 0 && upper.contains("ENVELOPE") && --dropAtFetch == 0) return s.close()
                 val b = selected!!
                 val rest = cmd.substringAfter("FETCH ")
                 val set = rest.substringBefore(' ')
@@ -117,6 +135,7 @@ class FakeImapServer {
                 if (!cmd.contains("+}")) s.send("+ ready")
                 val bytes = s.readBytes(size)
                 s.readLine()
+                if (refuseAppend) return s.send("$tag NO [OVERQUOTA] full")
                 val b = boxes.getValue(name)
                 val uid = b.nextUid.getAndIncrement()
                 b.messages += Msg(uid, mutableSetOf("\\Seen"), bytes, "03-Nov-2026 10:00:00 +0000")

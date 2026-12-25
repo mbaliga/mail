@@ -24,15 +24,18 @@ import dev.aarso.mail.digest.DigestBuilder
 import dev.aarso.mail.discovery.AutoDiscovery
 import dev.aarso.mail.intel.HeuristicAnalyzer
 import dev.aarso.mail.model.Account
+import dev.aarso.mail.model.AuthKind
 import dev.aarso.mail.model.Draft
 import dev.aarso.mail.model.MessageHeader
 import dev.aarso.mail.model.SecretRef
 import dev.aarso.mail.net.TransportFactory
+import dev.aarso.mail.rules.AutoReplyLimit
 import dev.aarso.mail.rules.RuleEffects
 import dev.aarso.mail.rules.RuleEngine
 import dev.aarso.mail.search.MailSearch
 import dev.aarso.mail.select.SelectionEngine
 import dev.aarso.mail.store.MailStore
+import dev.aarso.mail.store.OutboxState
 import dev.aarso.mail.sync.AccountConnector
 import dev.aarso.mail.sync.MailActions
 import dev.aarso.mail.sync.MailSync
@@ -44,6 +47,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -67,7 +73,8 @@ class AppGraph(val context: Context) {
     val store = MailStore(BundledSQLiteDriver(), context.getDatabasePath("mail.db").apply { parentFile?.mkdirs() }.path, dev.aarso.mail.search.IndexText(dev.aarso.mail.app.search.IcuBoundarySource(), "icu"))
     val secrets = KeystoreSecrets(context)
     val tokens = AndroidTokenProvider(context, secrets)
-    val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+    val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS)
+        .addInterceptor(dev.aarso.mail.net.CleartextGuard).build()
     val connector = AccountConnector(secrets, tokens, TransportFactory.DEFAULT, http)
     val files = Files(context)
     val attachSuggestions = dev.aarso.mail.app.platform.AttachSuggestions(context)
@@ -156,27 +163,57 @@ class AppGraph(val context: Context) {
 
     // ---- rules ----
 
+    private val replyLimit = AutoReplyLimit(store)
     private val effects = object : RuleEffects {
         override suspend fun forward(message: MessageHeader, to: String) {
             val account = store.account(message.accountId) ?: return
-            val d = Drafts.forward(account, message, sync.fetchBody(message.id), emptyList())
-            send(d.copy(to = listOf(dev.aarso.mail.model.EmailAddress(to))), undoSeconds = 0)
+            val wanted = message.parts.filter { it.isAttachment }
+            val atts = wanted.mapNotNull { p ->
+                val bytes = runCatching { sync.fetchPart(message.id, p) }.getOrNull() ?: return@mapNotNull null
+                files.stage(bytes, p.fileName ?: "attachment", p.mimeType)
+            }
+            val d = Drafts.forward(account, message, sync.fetchBody(message.id), atts)
+            // Nobody is watching a rule run, so the message itself says when something is missing from it.
+            val missing = if (atts.size < wanted.size) "(${wanted.size - atts.size} of ${wanted.size} attachments could not be included.)\n" else ""
+            send(d.copy(to = listOf(dev.aarso.mail.model.EmailAddress(to)), textBody = missing + d.textBody), undoSeconds = 0)
         }
 
         override suspend fun autoReply(message: MessageHeader, subjectPrefix: String, body: String) {
             // Never answer machines, lists, or myself — that is how mail loops start.
             if (message.isBulk || message.isAutomated) return
             val account = store.account(message.accountId) ?: return
-            if (message.from?.normalized in account.myAddresses) return
+            val who = message.from?.normalized ?: return
+            if (who in account.myAddresses || !replyLimit.allow(account.id, who)) return
             val d = Drafts.reply(account, message, null, all = false)
-            send(d.copy(subject = subjectPrefix.ifBlank { "Re:" } + " " + Drafts.baseSubject(message.subject), textBody = body), undoSeconds = 0)
+            send(d.copy(automatic = true, subject = subjectPrefix.ifBlank { "Re:" } + " " + Drafts.baseSubject(message.subject), textBody = body), undoSeconds = 0)
         }
 
         override suspend fun summarize(messages: List<MessageHeader>) {
             tldrs.upgrade(messages.map { it.id }, limit = messages.size)
         }
     }
-    val rules = RuleEngine(store, search, actions, effects)
+    /** Keeps the server's Sieve script in step with the rules that can run there; see [dev.aarso.mail.sieve.SieveSync]. */
+    val sieve = dev.aarso.mail.sieve.SieveSync(
+        store, dev.aarso.mail.sieve.SieveCompiler { search.parse(it, natural = false) },
+        credentials = dev.aarso.mail.sieve.SieveCredentials { a ->
+            if (a.auth == AuthKind.PASSWORD || a.auth == AuthKind.APP_PASSWORD) secrets.get(a.secret)?.let { (a.incoming?.username ?: a.email) to it } else null
+        },
+        jmap = dev.aarso.mail.sieve.JmapProvider { a -> runCatching { connector.jmap(a) }.getOrNull() },
+    )
+    val rules = RuleEngine(store, search, actions, effects, placements = { sieve.placements(it) })
+
+    private val _serverRules = MutableStateFlow<Map<Long, dev.aarso.mail.sieve.SieveSync.Outcome>>(emptyMap())
+    /** What the last sync of each account's server rules found, by account id — for the rule editor's "runs on server" line. */
+    val serverRules: StateFlow<Map<Long, dev.aarso.mail.sieve.SieveSync.Outcome>> = _serverRules.asStateFlow()
+
+    /** Put the rules that can run on a server there, account by account. Rules that can't stay on the phone. */
+    suspend fun syncServerRules(allowTakeover: Set<Long> = emptySet()) {
+        val all = store.rules()
+        for (a in store.accounts().filter { it.enabled }) {
+            val out = sieve.sync(a, all, allowTakeover = a.id in allowTakeover)
+            _serverRules.value = _serverRules.value + (a.id to out)
+        }
+    }
 
     // ---- lifecycle ----
 
@@ -209,6 +246,16 @@ class AppGraph(val context: Context) {
 
     fun start() {
         startIndexing()
+        // The server's copy of the rules follows what the person defined — not the counters that tick every time a rule runs.
+        scope.launch {
+            store.observeRules().map { rs -> rs.map { it.copy(matchCount = 0, lastRunAt = 0) } }.distinctUntilChanged().debounce(2_000)
+                .collect { runCatching { syncServerRules() } }
+        }
+        // The periodic worker for scheduled rules follows the rules: as often as the shortest needs, or not at all.
+        scope.launch {
+            store.observeRules().map { dev.aarso.mail.rules.RuleScheduler.wakeEveryMinutes(it) }.distinctUntilChanged()
+                .collect { runCatching { dev.aarso.mail.app.platform.Work.scheduleRules(context, it) } }
+        }
         scope.launch {
             for (c in settings.value.cloudEngines) secrets.get(SecretRef(c.keyRef))?.let { apiKeys[c.keyRef] = it }
             search.refreshAccounts()
@@ -221,6 +268,7 @@ class AppGraph(val context: Context) {
         }
         scope.launch {
             // First run of a new process: anything due while we were dead goes out / comes back now.
+            settleOutbox()
             runReminders()
             scheduleOutbox()
         }
@@ -241,10 +289,16 @@ class AppGraph(val context: Context) {
 
     /** After any background sync: due reminders, scheduled rules, and the next wake-ups. */
     suspend fun afterSync() {
+        // If a server script was switched off elsewhere, the phone takes those rules back (checked at most hourly per account).
+        val now = System.currentTimeMillis()
+        for (a in store.accounts()) if (now - (lastSieveCheck[a.id] ?: 0L) > 3_600_000L) { lastSieveCheck[a.id] = now; runCatching { sieve.stillActive(a) } }
+        settleOutbox()
         runReminders()
         runCatching { rules.runScheduled() }
         scheduleOutbox()
     }
+
+    private val lastSieveCheck = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
     suspend fun runReminders() {
         val now = System.currentTimeMillis()
@@ -272,8 +326,13 @@ class AppGraph(val context: Context) {
         store.nextReminderAt()?.let { Work.remindAt(context, it) }
     }
 
+    /** Messages an earlier process left halfway: the certain ones go again, the uncertain ones wait for the person, who is told. */
+    private suspend fun settleOutbox() {
+        runCatching { outbox.recover() }.getOrNull()?.forEach { notifier.notifySendUnsure(it.draft.subject.ifBlank { "(no subject)" }) }
+    }
+
     suspend fun scheduleOutbox() {
-        store.outbox().filter { it.state == "QUEUED" }.minOfOrNull { it.sendAt }?.let { Work.sendAt(context, it) }
+        store.outbox().filter { it.state == OutboxState.QUEUED || it.state == OutboxState.FILING }.minOfOrNull { it.sendAt }?.let { Work.sendAt(context, it) }
     }
 
     /** Queue a message; it leaves after the undo window (or at its scheduled time). Returns the outbox id. */

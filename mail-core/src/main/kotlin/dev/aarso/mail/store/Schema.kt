@@ -14,7 +14,7 @@ package dev.aarso.mail.store
  *    indexed query, and each carries its provenance.
  */
 object Schema {
-    const val VERSION = 3
+    const val VERSION = 5
 
     private val V1 = """
         CREATE TABLE IF NOT EXISTS account (
@@ -230,6 +230,22 @@ object Schema {
         CREATE VIRTUAL TABLE IF NOT EXISTS message_vocab USING fts5vocab(message_fts, 'row');
     """
 
+    /**
+     * V5: an outgoing message keeps its Message-ID across attempts, and its bytes until a copy is filed; a mailbox
+     * knows how far back it is complete; a sent message with no server folder to live in is kept whole here.
+     * Each step checks first, so one that was cut short can run again.
+     */
+    private fun v5(c: Conn) {
+        fun column(table: String, name: String, type: String) {
+            if (c.query("PRAGMA table_info($table)") { it.text(1) }.none { it == name }) c.exec("ALTER TABLE $table ADD COLUMN $name $type")
+        }
+        column("outbox", "message_id", "TEXT")
+        column("outbox", "accepted_at", "INTEGER NOT NULL DEFAULT 0")
+        column("outbox", "raw", "BLOB")
+        column("mailbox", "filled_since", "INTEGER NOT NULL DEFAULT 0")
+        c.exec("CREATE TABLE IF NOT EXISTS local_raw (message_id INTEGER PRIMARY KEY REFERENCES message(id) ON DELETE CASCADE, raw BLOB NOT NULL)")
+    }
+
     fun migrate(c: Conn) {
         val current = c.scalarLong("PRAGMA user_version")?.toInt() ?: 0
         if (current < 1) {
@@ -241,12 +257,18 @@ object Schema {
         if (current < 3) {
             c.execScript(V3)
         }
+        if (current < 4) {
+            // V4: rules v2 — rewrite each saved rule into the new shape (see RuleMigration); nothing is dropped.
+            val rows = c.query("SELECT id, json, sort_order FROM rule") { r -> Triple(r.long(0), r.text(1), r.long(2).toInt()) }
+            for ((id, j, order) in rows) c.exec("UPDATE rule SET json = ? WHERE id = ?", dev.aarso.mail.rules.RuleMigration.upgrade(j, order), id)
+        }
+        if (current < 5) v5(c)
         if (current != VERSION) c.execScript("PRAGMA user_version = $VERSION")
     }
 
     /** Every table name, for "everything changed" notifications after a bulk import. */
     val ALL_TABLES = setOf(
         "account", "mailbox", "message", "body", "message_fts", "pending_op", "outbox", "draft", "rule", "saved_search",
-        "contact", "setting", "reminder", "ai_cache", "embedding",
+        "contact", "setting", "reminder", "ai_cache", "embedding", "local_raw",
     )
 }

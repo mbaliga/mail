@@ -53,6 +53,7 @@ import dev.aarso.mail.discovery.DiscoveredConfig
 import dev.aarso.mail.discovery.DiscoverySource
 import dev.aarso.mail.discovery.Providers
 import dev.aarso.mail.discovery.ServerTemplate
+import dev.aarso.mail.discovery.SignIn
 import androidx.compose.runtime.LaunchedEffect
 import dev.aarso.mail.model.Account
 import dev.aarso.mail.model.AuthKind
@@ -63,8 +64,9 @@ import dev.aarso.mail.model.SecretRef
 import dev.aarso.mail.model.Security
 import dev.aarso.mail.model.ServerEndpoint
 import dev.aarso.mail.net.AuthenticationException
-import dev.aarso.mail.net.CertificateException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 /**
@@ -81,8 +83,8 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
     val bridge = LocalBridge.current
     val scope = rememberCoroutineScope()
 
-    var email by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
+    var email by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var name by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var configs by remember { mutableStateOf<List<DiscoveredConfig>>(emptyList()) }
     var chosen by remember { mutableStateOf<DiscoveredConfig?>(null) }
     var secret by remember { mutableStateOf("") }
@@ -110,8 +112,7 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
         c.smtp?.let { outHost = it.host; outPort = it.port.toString(); outSec = it.security }
         user = c.username
         jmapUrl = c.jmapSessionUrl.orEmpty()
-        auth = c.auth.firstOrNull { it != AuthKind.OAUTH2 || oauthReady(c.oauthProvider, g) } ?: c.auth.firstOrNull() ?: AuthKind.PASSWORD
-        if (auth == AuthKind.OAUTH2 && !oauthReady(c.oauthProvider, g)) auth = AuthKind.APP_PASSWORD
+        auth = SignIn.plan(c, g.tokens.registered).options.firstOrNull() ?: AuthKind.PASSWORD
     }
 
     var existing by remember { mutableStateOf<Account?>(null) }
@@ -129,13 +130,14 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
         )
         configs = listOf(c)
         choose(c)
-        auth = a.auth
+        if (a.auth in SignIn.plan(c, g.tokens.registered).options) auth = a.auth
     }
 
     fun buildAccount(): Account {
         val preset = chosen?.preset
         val ref = existing?.secret ?: SecretRef("acct." + UUID.randomUUID())
-        val useJmap = protocol == IncomingProtocol.JMAP && (auth == AuthKind.API_TOKEN || auth == AuthKind.OAUTH2 || preset?.protocol == IncomingProtocol.JMAP && auth != AuthKind.APP_PASSWORD)
+        // A provider's app password (Fastmail) is for IMAP; a JMAP server typed in by hand is JMAP however it signs in.
+        val useJmap = protocol == IncomingProtocol.JMAP && (preset == null || auth != AuthKind.APP_PASSWORD)
         val proto = if (protocol == IncomingProtocol.JMAP && !useJmap) IncomingProtocol.IMAP else protocol
         val base = existing
         return (base ?: Account(email = email.trim(), displayName = "", providerId = "custom", protocol = IncomingProtocol.IMAP, auth = auth, secret = ref)).copy(
@@ -153,7 +155,8 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
         )
     }
 
-    suspend fun finish(account: Account) {
+    /** [replaced] is the secret this sign-in overwrote (signing in again), put back if the new one is refused. */
+    suspend fun finish(account: Account, replaced: String? = null) {
         busy = "Checking"
         error = null
         try {
@@ -162,58 +165,70 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
             val saved = g.store.saveAccount(account)
             g.updateSettings { it.copy(onboarded = true) }
             if (first) bridge.requestNotifications()
-            busy = "Fetching your mail"
+            busy = FETCHING
             g.scope.launch { g.sync.sync(saved, inboxOnly = true); g.sync.sync(saved) }
             Work.syncNow(g.context, saved.id)
             onDone()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: ConsentRequiredException) {
-            error = "Confirm access on the next screen"
-        } catch (e: AuthenticationException) {
-            error = "The server didn't accept that. " + (e.serverText ?: e.message ?: "") +
-                (chosen?.preset?.appPasswordUrl?.let { " Most providers now need an app password for mail apps." } ?: "")
-        } catch (e: CertificateException) {
-            error = e.message
+            error = "Google still needs your permission. Tap Sign in and allow access."
         } catch (e: Exception) {
-            error = e.message ?: "Couldn't connect"
+            error = SignIn.explain(e, chosen?.preset, auth)
         } finally {
-            if (busy != "Fetching your mail") {
+            if (busy != FETCHING) {
                 busy = null
-                // A sign-in that didn't work leaves nothing sealed behind (re-auth keeps its own key).
-                if (existing == null) runCatching { g.secrets.delete(account.secret) }
+                // A sign-in that didn't work leaves nothing sealed behind, and never costs an account the password that worked.
+                withContext(NonCancellable) {
+                    runCatching { if (existing == null) g.secrets.delete(account.secret) else if (replaced != null) g.secrets.put(account.secret, replaced) }
+                }
             }
         }
     }
 
     fun signIn() = scope.launch {
         val account = buildAccount()
-        when {
-            auth == AuthKind.OAUTH2 && account.oauthProvider == "google" -> {
-                busy = "Waiting for Google"
-                try {
-                    g.tokens.accessToken(account)
-                } catch (e: ConsentRequiredException) {
-                    val c = e.consent as ConsentNeeded.Google
-                    val result = bridge.startIntentSender(c.pendingIntent)
-                    if (g.tokens.completeGoogleConsent(account.email, result.data) == null) { busy = null; error = "Google sign-in was cancelled"; return@launch }
-                } catch (e: AuthenticationException) {
-                    busy = null; error = e.message; return@launch
+        if (existing == null && g.accountsNow().any { it.email.equals(account.email, true) && it.incoming?.host == account.incoming?.host }) {
+            error = "${account.email} is already here. To change its password, open it in Settings and tap Sign in again."
+            return@launch
+        }
+        error = null
+        try {
+            when {
+                auth == AuthKind.OAUTH2 && account.oauthProvider == "google" -> {
+                    busy = "Waiting for Google"
+                    try {
+                        g.tokens.accessToken(account)
+                    } catch (e: ConsentRequiredException) {
+                        val c = e.consent as ConsentNeeded.Google
+                        val result = bridge.startIntentSender(c.pendingIntent)
+                        if (g.tokens.completeGoogleConsent(account.email, result.data) == null) { error = "Google sign-in was cancelled"; return@launch }
+                    }
+                    finish(account)
                 }
-                finish(account)
-            }
-            auth == AuthKind.OAUTH2 && account.oauthProvider == "microsoft" -> {
-                busy = "Waiting for Microsoft"
-                val result = bridge.startForResult(g.tokens.microsoftSignInIntent(bridge.activity, account.email))
-                val data = result.data
-                if (data == null) { busy = null; error = "Microsoft sign-in was cancelled"; return@launch }
-                try {
+                auth == AuthKind.OAUTH2 && account.oauthProvider == "microsoft" -> {
+                    busy = "Waiting for Microsoft"
+                    val before = g.secrets.get(account.secret)
+                    val data = bridge.startForResult(g.tokens.microsoftSignInIntent(bridge.activity, account.email)).data
+                    if (data == null) { error = "Microsoft sign-in was cancelled"; return@launch }
                     g.tokens.completeMicrosoft(data, account.secret)
-                } catch (e: AuthenticationException) { busy = null; error = e.message; return@launch }
-                finish(account)
+                    finish(account, replaced = before)
+                }
+                else -> {
+                    val before = g.secrets.get(account.secret)
+                    g.secrets.put(account.secret, SignIn.cleanSecret(secret, auth))
+                    finish(account, replaced = before)
+                }
             }
-            else -> {
-                g.secrets.put(account.secret, secret.trim().replace(" ", "").takeIf { auth == AuthKind.APP_PASSWORD && it.length == 16 } ?: secret)
-                finish(account)
-            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: android.content.ActivityNotFoundException) {
+            error = "This sign-in opens in a web browser, and this phone has none turned on."
+        } catch (e: Exception) {
+            // Anything before the server was asked: a refused consent, a Keystore that would not seal the secret.
+            error = if (e is AuthenticationException) e.message else SignIn.explain(e, chosen?.preset, auth)
+        } finally {
+            if (busy != FETCHING) busy = null
         }
     }
 
@@ -225,9 +240,18 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
         else -> email.trim()
     }
 
+    /** Back to a blank form: one provider's servers must not turn up in the settings for the next address. */
+    fun clearServers() {
+        chosen = null; configs = emptyList(); auth = AuthKind.PASSWORD; secret = ""; error = null
+        protocol = IncomingProtocol.IMAP; user = ""; jmapUrl = ""
+        inHost = ""; inPort = "993"; inSec = Security.SSL_TLS
+        outHost = ""; outPort = "587"; outSec = Security.STARTTLS
+    }
+
     fun backOneStep() {
         when {
-            chosen != null || manual -> { chosen = null; manual = false; error = null; secret = "" }
+            reauthAccountId != null -> onDone()
+            chosen != null || manual -> { clearServers(); manual = false }
             else -> onDone()
         }
     }
@@ -238,14 +262,20 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
         scope.launch {
             email = address
             busy = "Looking up ${address.substringAfter('@')}"
-            configs = runCatching { g.discovery.discover(address) }.getOrDefault(emptyList())
+            configs = runCatching { g.discovery.confirmGuesses(g.discovery.discover(address)) }.getOrDefault(emptyList())
             busy = null
             val first = configs.firstOrNull()
-            if (first == null) { manual = true; error = "Couldn't find settings for ${address.substringAfter('@')} — enter them below." } else choose(first)
+            when {
+                first != null -> choose(first)
+                !online(g.context) -> error = "This phone is offline. Connect, then tap Continue again."
+                else -> { manual = true; error = "Couldn't find mail servers for ${address.substringAfter('@')}. Check the address, or enter the servers below." }
+            }
         }
     }
 
-    val ready = busy == null && email.contains('@') && (auth == AuthKind.OAUTH2 || secret.isNotBlank()) &&
+    val plan = chosen?.let { SignIn.plan(it, g.tokens.registered) }
+    val blocked = plan?.unavailable != null
+    val ready = !blocked && busy == null && email.contains('@') && (auth == AuthKind.OAUTH2 || secret.isNotBlank()) &&
         (protocol == IncomingProtocol.JMAP && jmapUrl.isNotBlank() || inHost.isNotBlank())
 
     Page(
@@ -260,28 +290,33 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
             PageFooter(
                 primary = busy ?: when {
                     step1 -> "Continue"
+                    blocked -> "Go back"
                     auth == AuthKind.OAUTH2 -> "Sign in with ${chosen?.preset?.name ?: "provider"}"
                     else -> "Sign in"
                 },
-                onPrimary = { if (step1) lookUp() else if (busy == null) signIn() },
+                onPrimary = { if (step1) lookUp() else if (blocked) backOneStep() else if (busy == null) signIn() },
                 secondary = when {
-                    step1 -> "Enter servers myself"
+                    step1 || blocked -> "Enter servers myself"
                     manual -> if (chosen != null) "Hide server settings" else "Back"
                     else -> "Server settings"
                 },
                 onSecondary = {
                     when {
-                        step1 -> manual = true
+                        step1 -> { clearServers(); manual = true }
+                        blocked -> { clearServers(); manual = true }
                         manual -> if (chosen != null) manual = false else backOneStep()
                         else -> manual = true
                     }
                 },
-                enabled = if (step1) (address.contains('@') && busy == null) else ready,
+                enabled = if (step1) (address.contains('@') && busy == null) else blocked || ready,
             )
         },
     ) {
         val gutter = formGutter()
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        val scroll = rememberScrollState()
+        // What went wrong is written under the form; with the server settings open that is below the fold.
+        LaunchedEffect(error) { if (error != null) { kotlinx.coroutines.delay(50); scroll.animateScrollTo(scroll.maxValue) } }
+        Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Spacer(Modifier.height(28.dp))
             if (step1) {
                 Column(Modifier.padding(horizontal = gutter)) {
@@ -296,7 +331,7 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
                 Spacer(Modifier.height(30.dp))
                 CenteredLabel("Works with")
                 ProviderStrip(
-                    providers = Providers.featured + Providers.all.filter { it.supported && it !in Providers.featured },
+                    providers = remember { SignIn.offered(g.tokens.registered) },
                     selectedId = provider?.id,
                     onPick = { p -> provider = if (provider?.id == p.id) null else p },
                 )
@@ -305,15 +340,16 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
                     style = Type.small.copy(color = Palette.SheetInkDim, textAlign = androidx.compose.ui.text.style.TextAlign.Center),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = gutter + 8.dp, vertical = 26.dp),
                 )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { TextAction("Privacy policy", Palette.Navy, { app.open(dev.aarso.mail.app.ui.Screen.Privacy) }) }
                 busy?.let { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { ProvenanceMark(true, working = true) } }
             } else Column(Modifier.padding(horizontal = gutter)) {
                 val preset = chosen?.preset
                 chosen?.source?.let { s -> if (s != DiscoverySource.PRESET) Text("Settings found via ${s.name.lowercase().replace('_', ' ')}", style = Type.small.copy(color = Palette.SheetInkDim)) }
 
-                if (preset != null && !preset.supported) {
-                    Text(preset.unsupportedReason ?: "${preset.name} doesn't allow other mail apps.", style = Type.body.copy(color = Palette.Danger), modifier = Modifier.padding(top = 16.dp))
-                } else if (chosen != null) {
-                    val options = chosen!!.auth.ifEmpty { listOf(AuthKind.PASSWORD, AuthKind.APP_PASSWORD) }.distinct()
+                if (plan?.unavailable != null) {
+                    Text(plan.unavailable!!, style = Type.body.copy(color = Palette.Danger), modifier = Modifier.padding(top = 16.dp))
+                } else if (plan != null) {
+                    val options = plan.options
                     if (options.size > 1) {
                         CenteredLabel("Sign in with")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -323,18 +359,14 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
                             )
                         }
                     }
-                    if (auth == AuthKind.OAUTH2 && !oauthReady(chosen?.oauthProvider, g)) {
-                        Text("Sign-in with ${preset?.name} isn't set up in this build (see README → Sign-in setup). Use an app password instead.", style = Type.small.copy(color = Palette.Warning), modifier = Modifier.padding(top = 12.dp))
+                    // What to do on the provider's side first (turn IMAP on, make an app password), whatever the sign-in is.
+                    for ((i, st) in SignIn.steps(preset, auth).withIndex()) Row(Modifier.padding(top = 12.dp)) {
+                        Text("${i + 1}", style = Type.small.copy(color = Palette.Navy, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), modifier = Modifier.width(22.dp))
+                        Text(st, style = Type.small)
                     }
                     if (auth != AuthKind.OAUTH2) {
-                        if (auth == AuthKind.APP_PASSWORD || auth == AuthKind.API_TOKEN) {
-                            for ((i, st) in preset?.setupSteps.orEmpty().withIndex()) Row(Modifier.padding(top = 12.dp)) {
-                                Text("${i + 1}", style = Type.small.copy(color = Palette.Navy, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), modifier = Modifier.width(22.dp))
-                                Text(st, style = Type.small)
-                            }
-                            preset?.appPasswordUrl?.let { url ->
-                                TextAction(if (auth == AuthKind.API_TOKEN) "Create a token" else "Create an app password", Palette.Window, { bridge.launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
-                            }
+                        if (auth == AuthKind.APP_PASSWORD || auth == AuthKind.API_TOKEN) preset?.appPasswordUrl?.let { url ->
+                            TextAction(if (auth == AuthKind.API_TOKEN) "Create a token" else "Create an app password", Palette.Window, { bridge.launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
                         }
                         Spacer(Modifier.height(10.dp))
                         LineField(secret, { secret = it; error = null }, when (auth) { AuthKind.APP_PASSWORD -> "App password"; AuthKind.API_TOKEN -> "API token"; else -> "Password" },
@@ -346,7 +378,7 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
                     if (chosen == null) {
                         LineField(email, { email = it }, "you@example.com", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
                         LineField(name, { name = it }, "Your name")
-                        LineField(secret, { secret = it }, "Password", visualTransformation = PasswordVisualTransformation())
+                        LineField(secret, { secret = it; error = null }, "Password", visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                     }
                     CenteredLabel("Incoming")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
@@ -365,8 +397,9 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
                     }
                     CenteredLabel("Sending (SMTP)")
                     LineField(outHost, { outHost = it }, if (protocol == IncomingProtocol.JMAP) "Not needed for JMAP" else "smtp.example.com")
+                    if (protocol != IncomingProtocol.JMAP && outHost.isBlank()) Text("Without a sending server this account can only read mail.", style = Type.small.copy(color = Palette.SheetInkDim))
                     Row { LineField(outPort, { outPort = it.filter(Char::isDigit) }, "Port", Modifier.width(90.dp)); Spacer(Modifier.width(12.dp)); SecurityChips(outSec) { outSec = it } }
-                    if (inSec == Security.NONE || outSec == Security.NONE) Text("Without encryption your password crosses the network readable. Only for a bridge on this device or your own network.", style = Type.small.copy(color = Palette.Danger), modifier = Modifier.padding(top = 6.dp))
+                    if (inSec == Security.NONE || outSec == Security.NONE) Text("Without encryption your password can be read on the way, so this works only with a server on your own network.", style = Type.small.copy(color = Palette.Danger), modifier = Modifier.padding(top = 6.dp))
                 }
                 if (configs.size > 1) {
                     CenteredLabel("Other settings found")
@@ -380,10 +413,11 @@ fun AccountSetupScreen(reauthAccountId: Long?, onDone: () -> Unit) {
     }
 }
 
-private fun oauthReady(provider: String?, g: dev.aarso.mail.app.AppGraph): Boolean = when (provider) {
-    "google" -> true // Google's on-device Authorization API; errors explain registration if missing.
-    "microsoft" -> g.tokens.microsoftConfigured
-    else -> false
+private const val FETCHING = "Fetching your mail"
+
+private fun online(context: android.content.Context): Boolean {
+    val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return true
+    return cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 }
 
 @Composable

@@ -162,25 +162,33 @@ class JmapClient(
     }
 
     /** One JMAP request: `[[method, args, callId], …]` → the matching responses, errors raised. */
-    suspend fun call(vararg calls: Triple<String, JsonObject, String>): List<Triple<String, JsonObject, String>> = withContext(Dispatchers.IO) {
+    suspend fun call(vararg calls: Triple<String, JsonObject, String>): List<Triple<String, JsonObject, String>> = request(calls.toList(), once = false)
+
+    /**
+     * [once]: for a request that must not reach the server twice. OkHttp repeats a POST by itself when a connection
+     * breaks; here it may not, it waits longer for the answer, and errors are left in the list for the caller to weigh.
+     */
+    private suspend fun request(calls: List<Triple<String, JsonObject, String>>, once: Boolean): List<Triple<String, JsonObject, String>> = withContext(Dispatchers.IO) {
         val s = session()
         val payload = buildJsonObject {
             putJsonArray("using") {
                 add(JsonPrimitive(CORE)); add(JsonPrimitive(MAIL))
                 if (s.capabilities.contains(SUBMISSION)) add(JsonPrimitive(SUBMISSION))
+                if (s.capabilities.contains(SIEVE)) add(JsonPrimitive(SIEVE))
             }
             putJsonArray("methodCalls") {
                 for ((name, args, id) in calls) add(buildJsonArray { add(JsonPrimitive(name)); add(args); add(JsonPrimitive(id)) })
             }
         }
         val req = authorize(Request.Builder().url(s.apiUrl).post(payload.toString().toRequestBody(JSON_TYPE))).build()
-        val text = http.newCall(req).execute().use { resp -> checkOk(resp); resp.body!!.string() }
+        val client = if (once) http.newBuilder().retryOnConnectionFailure(false).readTimeout(FINAL_ANSWER).build() else http
+        val text = client.newCall(req).execute().use { resp -> checkOk(resp); resp.body!!.string() }
         val responses = json.parseToJsonElement(text).jsonObject["methodResponses"]?.jsonArray ?: JsonArray(emptyList())
         responses.map { r ->
             val a = r.jsonArray
             val name = a[0].jsonPrimitive.content
             val args = a[1].jsonObject
-            if (name == "error") throw JmapException(args.str("type") ?: "unknown", args.str("description"))
+            if (name == "error" && !once) throw JmapException(args.str("type") ?: "unknown", args.str("description"))
             Triple(name, args, a[2].jsonPrimitive.content)
         }
     }
@@ -291,6 +299,59 @@ class JmapClient(
         }
     }
 
+    // ---- Sieve scripts (RFC 9661) ----
+
+    /** One stored script on a JMAP server; [isActive] means the server runs it. */
+    data class SieveScript(val id: String, val name: String?, val isActive: Boolean)
+
+    /** Does this server let a client manage Sieve scripts (`urn:ietf:params:jmap:sieve`)? */
+    suspend fun sieveSupported(): Boolean = SIEVE in session().capabilities
+
+    /** The Sieve extensions the server runs, from the capability's `sieveExtensions`; empty if it does not say. */
+    suspend fun sieveExtensions(): Set<String> = withContext(Dispatchers.IO) {
+        val s = session()
+        val root = json.parseToJsonElement(http.newCall(authorize(Request.Builder().url(sessionUrl).get()).build()).execute().use { resp -> checkOk(resp); resp.body!!.string() }).jsonObject
+        val cap = root["accounts"]?.jsonObject?.get(s.accountId)?.jsonObject?.get("accountCapabilities")?.jsonObject?.get(SIEVE)?.jsonObject
+        (cap?.get("sieveExtensions") as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.lowercase() }.toSet()
+    }
+
+    suspend fun sieveScripts(): List<SieveScript> {
+        val s = session()
+        val r = call(Triple("SieveScript/get", buildJsonObject { put("accountId", s.accountId); put("ids", JsonNull) }, "g")).first().second
+        return r["list"]?.jsonArray.orEmpty().map { e ->
+            val o = e.jsonObject
+            SieveScript(o.str("id").orEmpty(), o.str("name"), (o["isActive"] as? JsonPrimitive)?.booleanOrNull == true)
+        }
+    }
+
+    /**
+     * Store [text] under [name] — replacing the script with that name if there is one — and optionally make it the active one.
+     * A script the server rejects raises a [JmapException] carrying the server's own description.
+     */
+    suspend fun putSieveScript(name: String, text: String, activate: Boolean): String {
+        val s = session()
+        val existing = sieveScripts().firstOrNull { it.name == name }
+        val blob = upload(text.toByteArray(Charsets.UTF_8), "application/sieve")
+        val args = buildJsonObject {
+            put("accountId", s.accountId)
+            if (existing == null) {
+                put("create", buildJsonObject { put("script", buildJsonObject { put("name", name); put("blobId", blob) }) })
+                if (activate) put("onSuccessActivateScript", "#script")
+            } else {
+                put("update", buildJsonObject { put(existing.id, buildJsonObject { put("blobId", blob) }) })
+                if (activate && !existing.isActive) put("onSuccessActivateScript", existing.id)
+            }
+        }
+        val r = call(Triple("SieveScript/set", args, "s")).first().second
+        checkSet(r)
+        return existing?.id ?: r["created"]?.jsonObject?.get("script")?.jsonObject?.str("id").orEmpty()
+    }
+
+    suspend fun deactivateSieve() {
+        val s = session()
+        checkSet(call(Triple("SieveScript/set", buildJsonObject { put("accountId", s.accountId); put("onSuccessDeactivateScript", true) }, "d")).first().second)
+    }
+
     private fun checkSet(r: JsonObject) {
         val notUpdated = r["notUpdated"]?.jsonObject
         val notDestroyed = r["notDestroyed"]?.jsonObject
@@ -349,8 +410,11 @@ class JmapClient(
     /**
      * Send: upload, import into Drafts, submit, and on success move it to Sent and clear `$draft` —
      * one batched request after the upload, so a send either completes or visibly fails.
+     *
+     * [onHandOver] runs just before that request: after it, no answer means nobody knows. A [JmapException] is an
+     * answer, and says that it was not sent.
      */
-    suspend fun send(raw: ByteArray, identityId: String, draftsId: String, sentId: String?, from: String, recipients: List<String>) {
+    suspend fun send(raw: ByteArray, identityId: String, draftsId: String, sentId: String?, from: String, recipients: List<String>, onHandOver: suspend () -> Unit = {}) {
         val s = session()
         val blob = upload(raw)
         val importArgs = buildJsonObject {
@@ -383,8 +447,32 @@ class JmapClient(
                 }
             }
         }
-        val r = call(Triple("Email/import", importArgs, "0"), Triple("EmailSubmission/set", submitArgs, "1"))
-        r.firstOrNull { it.first == "EmailSubmission/set" }?.second?.let { checkSet(it) }
+        onHandOver()
+        // An error in tidying up afterwards (the implied Email/set) does not unsend it: only the submission's own answer counts.
+        val r = request(listOf(Triple("Email/import", importArgs, "0"), Triple("EmailSubmission/set", submitArgs, "1")), once = true)
+        val submitted = r.firstOrNull { it.first == "EmailSubmission/set" }?.second
+        if (submitted != null) checkSet(submitted)
+        else {
+            val e = r.firstOrNull { it.first == "error" }?.second ?: throw MailException("The server did not say whether it sent the message")
+            throw JmapException(e.str("type") ?: "unknown", e.str("description"))
+        }
+    }
+
+    /** File [raw] in [mailboxId] as read: the Sent copy of a message that went out over SMTP. */
+    suspend fun file(raw: ByteArray, mailboxId: String) {
+        val s = session()
+        val blob = upload(raw)
+        val r = call(Triple("Email/import", buildJsonObject {
+            put("accountId", s.accountId)
+            putJsonObject("emails") {
+                putJsonObject("copy") {
+                    put("blobId", blob)
+                    putJsonObject("mailboxIds") { put(mailboxId, true) }
+                    putJsonObject("keywords") { put("\$seen", true) }
+                }
+            }
+        }, "0")).first().second
+        checkSet(r)
     }
 
     /**
@@ -478,9 +566,11 @@ class JmapClient(
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     companion object {
+        private val FINAL_ANSWER = java.time.Duration.ofMinutes(5)
         const val CORE = "urn:ietf:params:jmap:core"
         const val MAIL = "urn:ietf:params:jmap:mail"
         const val SUBMISSION = "urn:ietf:params:jmap:submission"
+        const val SIEVE = "urn:ietf:params:jmap:sieve"
         private val JSON_TYPE = "application/json".toMediaType()
         private val HEADER_PROPERTIES = listOf("List-Id", "List-Unsubscribe", "List-Unsubscribe-Post", "Precedence", "Auto-Submitted", "Authentication-Results")
         private val EMAIL_PROPERTIES = listOf(

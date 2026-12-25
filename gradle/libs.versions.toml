@@ -34,6 +34,7 @@ mlkitEntityExtraction = "16.0.0-beta6"
 # (readable by this build's Kotlin 2.1), kotlin-stdlib 1.9, OkHttp 4.12 — the same OkHttp we use.
 anthropic = "3.4.0"
 mediapipeGenai = "0.10.35"
+protobufJavalite = "4.27.5"
 coroutinesGuava = "1.10.1"
 junit = "4.13.2"
 # Play Feature Delivery: installs the on-device runtime module on demand (Play installs only).
@@ -84,6 +85,7 @@ mlkit-language-id = { group = "com.google.mlkit", name = "language-id", version.
 mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
 mlkit-entity-extraction = { group = "com.google.mlkit", name = "entity-extraction", version.ref = "mlkitEntityExtraction" }
 anthropic-java = { group = "com.anthropic", name = "anthropic-java", version.ref = "anthropic" }
+protobuf-javalite = { group = "com.google.protobuf", name = "protobuf-javalite", version.ref = "protobufJavalite" }
 mediapipe-tasks-genai = { group = "com.google.mediapipe", name = "tasks-genai", version.ref = "mediapipeGenai" }
 kotlinx-coroutines-guava = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-guava", version.ref = "coroutinesGuava" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }

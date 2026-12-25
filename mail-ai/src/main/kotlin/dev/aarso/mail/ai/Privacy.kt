@@ -49,6 +49,27 @@ class Redactor {
 
     val count: Int get() = forward.size
 
+    /**
+     * [restore] for text that arrives in pieces. A placeholder may be cut anywhere ("<ema" … "il1>"), so
+     * whatever could still be the start of one is held back until the next piece settles it.
+     */
+    fun restorer(): (String?) -> String {
+        val held = StringBuilder()
+        return { chunk ->
+            if (chunk == null) restore(held.toString()).also { held.setLength(0) }
+            else {
+                held.append(chunk)
+                val open = held.lastIndexOf("<")
+                val pending = open >= 0 && held.length - open <= longestToken && forward.keys.any { it.startsWith(held.substring(open)) && it.length > held.length - open }
+                val ready = if (pending) held.substring(0, open) else held.toString()
+                held.delete(0, ready.length)
+                restore(ready)
+            }
+        }
+    }
+
+    private val longestToken: Int get() = forward.keys.maxOfOrNull { it.length } ?: 0
+
     private fun luhn(digits: String): Boolean {
         if (digits.length !in 13..19) return false
         var sum = 0

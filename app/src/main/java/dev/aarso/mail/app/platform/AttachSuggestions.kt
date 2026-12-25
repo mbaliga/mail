@@ -31,6 +31,18 @@ class AttachSuggestions(private val context: Context) {
         val key: String get() = "clip:$copiedAt"
     }
 
+    /**
+     * Whether this build asks for photo access at all. The store build does not: Google Play allows READ_MEDIA_IMAGES only to apps
+     * whose main purpose needs all photos, and a mail app has the system picker. Declaring the permission in the manifest is all it
+     * takes to bring the offer and its switch back.
+     */
+    val screenshotsPossible: Boolean by lazy {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+                .requestedPermissions.orEmpty().contains(Manifest.permission.READ_MEDIA_IMAGES)
+        }.getOrDefault(false)
+    }
+
     fun hasPhotoAccess(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
 

@@ -1,0 +1,1 @@
+First release. Mail over IMAP, POP3 and JMAP with SMTP sending. Home digest with tabs and one-line summaries, selection by query, rules, undo send and send later. AI on the phone first (Gemini Nano or a Gemma model you download), with an optional cloud key of your own.

@@ -71,7 +71,7 @@ data class Identity(
 
 @Serializable
 data class SyncPolicy(
-    /** How far back the initial sync reaches. Older mail is still searchable on the server. */
+    /** How much mail the phone keeps, in days; [KEEP_EVERYTHING] or more is all of it. Older mail is still searchable on the server. */
     val windowDays: Int = 90,
     /** Keep an IDLE (or JMAP push) connection on the inbox while the app runs. */
     val push: Boolean = true,
@@ -81,7 +81,9 @@ data class SyncPolicy(
     val prefetchBodies: Boolean = true,
     /** Largest attachment fetched automatically on Wi-Fi, in bytes. 0 = never automatically. */
     val autoAttachmentBytes: Long = 0,
-)
+) {
+    companion object { const val KEEP_EVERYTHING = 3650 }
+}
 
 @Serializable
 data class Account(
@@ -142,6 +144,8 @@ data class Mailbox(
     val unreadCount: Int = 0,
     val lastSyncAt: Long = 0,
     val sortOrder: Int = 0,
+    /** Everything the server holds from this instant on has been fetched. 0 = not known, so the next sync compares. */
+    val filledSince: Long = 0,
 ) {
     /** Path segments, for drawing a hierarchy. */
     val segments: List<String>
@@ -386,6 +390,8 @@ data class Draft(
     val followUpAt: Long = 0,
     val requestReadReceipt: Boolean = false,
     val updatedAt: Long = 0,
+    /** Written by a rule, not a person: it says so in its headers, so no other machine answers it. */
+    val automatic: Boolean = false,
 )
 
 enum class DraftKind { NEW, REPLY, REPLY_ALL, FORWARD, EDIT_AS_NEW }

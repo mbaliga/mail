@@ -1,5 +1,9 @@
 package dev.aarso.mail.app
 
+import androidx.compose.ui.test.performScrollTo
+import org.junit.Assert.assertFalse
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertCountEquals
 import dev.aarso.mail.app.ui.home.AssistantContent
 import org.junit.Assert.assertEquals
 import kotlinx.coroutines.flow.first
@@ -40,6 +44,10 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.longClick
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -74,6 +82,8 @@ import dev.aarso.mail.model.RuleAction
 import dev.aarso.mail.model.SecretRef
 import dev.aarso.mail.model.Security
 import dev.aarso.mail.model.ServerEndpoint
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Before
 import org.junit.Rule
@@ -89,6 +99,7 @@ import java.io.File
  * reads like its reference design, and that nothing throws while composing. Images land in
  * app/build/screens/ for review.
  */
+@OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp-xxhdpi", application = Application::class)
@@ -115,10 +126,19 @@ class ScreensTest {
         Triple("Stratechery", Category.NEWSLETTERS, "Ben Thompson on why aggregators win the AI distribution fight."),
     )
 
+    @org.junit.After
+    fun closeStore() {
+        // This test's background work ends with it; left running, its errors land in whichever test comes next.
+        graph.scope.cancel()
+        runCatching { graph.store.close() }
+    }
+
     @Before
     fun seed() {
         val app = ApplicationProvider.getApplicationContext<Application>()
-        File(app.getDatabasePath("mail.db").path).delete()
+        // The database is three files in WAL mode. Deleting only the main one left the last test's -wal and -shm to be replayed
+        // onto the next test's brand-new database — the likely reason a seeded rule sometimes never showed up.
+        for (suffix in listOf("", "-wal", "-shm", "-journal")) File(app.getDatabasePath("mail.db").path + suffix).delete()
         // The provider strip drifts on its own; frozen here so captures stay still (the drift has its own test).
         android.provider.Settings.Global.putFloat(app.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
         androidx.work.testing.WorkManagerTestInitHelper.initializeTestWorkManager(app)
@@ -394,6 +414,212 @@ class ScreensTest {
 
     @Test fun settingsSearchSection() = show("settings-search", waitFor = "Up to date") {
         androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().background(Color.White).padding(24.dp)) { dev.aarso.mail.app.ui.settings.SearchSettings() }
+    }
+
+    /** The page closes the moment Send is pressed. What it still has to write must not close with it. */
+    @Test fun aMessageOutlivesThePageItWasWrittenOn() {
+        val account = runBlocking { graph.store.accounts().first() }
+        val draft = runBlocking { graph.store.saveDraft(Drafts.new(account, to = listOf(EmailAddress("priya@example.com", "Priya Raman"))).copy(subject = "Keys", textBody = "Under the mat")) }
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        show("compose-send", waitFor = "Under the mat") { if (open.value) ComposeScreen(draft) { open.value = false } }
+        // Other mail is being written meanwhile, so the page is gone before its turn comes.
+        repeat(400) { n -> graph.scope.launch { graph.store.putSetting("busy", "$n") } }
+        rule.onNodeWithText("Send").performClick()
+        rule.waitUntil(10_000) { !open.value }
+        rule.waitForIdle()
+        fun waiting() = runBlocking { graph.store.outbox().map { it.draft.subject } }
+        rule.waitUntil(20_000) { waiting().isNotEmpty() }
+        assertEquals(listOf("Keys"), waiting())
+        rule.waitUntil(20_000) { runBlocking { graph.store.drafts().isEmpty() } }
+    }
+
+    /** An address typed but not yet turned into a chip counts when Send is pressed; something that is no address stops it. */
+    @Test fun anAddressStillBeingTypedIsSentTo() {
+        val account = runBlocking { graph.store.accounts().first() }
+        val open = androidx.compose.runtime.mutableStateOf(true)
+        show("compose-typed", waitFor = "The gate") { if (open.value) ComposeScreen(Drafts.new(account).copy(subject = "Gate", textBody = "The gate is open")) { open.value = false } }
+        fun to() = rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0]
+        to().performTextInput("bob")
+        rule.onNodeWithText("Send").performClick()
+        rule.waitForIdle()
+        assertTrue("still writing", open.value)
+        to().performTextInput("@example.net")
+        rule.onNodeWithText("Send").performClick()
+        rule.waitUntil(20_000) { runBlocking { graph.store.outbox().isNotEmpty() } }
+        assertEquals(listOf("bob@example.net"), runBlocking { graph.store.outbox().single().draft.to.map { it.address } })
+    }
+
+    @Test fun aMessageThatStoppedOffersWhatCanBeDone() {
+        val id = runBlocking {
+            val account = graph.store.accounts().first()
+            val d = Drafts.new(account, to = listOf(EmailAddress("priya@example.com", "Priya Raman"))).copy(subject = "Lease", textBody = "Signed")
+            graph.store.enqueueOutgoing(d, 0, 0).also { graph.store.setOutboxState(it, dev.aarso.mail.store.OutboxState.UNSURE) }
+        }
+        show("outbox-unsure", waitFor = "may have been sent") { dev.aarso.mail.app.ui.compose.OutboxScreen {} }
+        rule.onNodeWithText("Send again").assertIsDisplayed()
+        rule.onNodeWithText("Edit").assertIsDisplayed()
+        rule.onNodeWithText("Discard").performClick()
+        rule.waitUntil(20_000) { runBlocking { graph.store.outbox().none { it.id == id } } }
+    }
+
+    @Test fun scheduledRulesGetAPeriodicJobThatFollowsThem() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val wm = androidx.work.WorkManager.getInstance(app)
+        dev.aarso.mail.app.platform.Work.scheduleRules(app, 60)
+        val queued = wm.getWorkInfosForUniqueWork("rules.scheduled").get()
+        assertEquals(1, queued.size); assertTrue(queued[0].state == androidx.work.WorkInfo.State.ENQUEUED)
+        dev.aarso.mail.app.platform.Work.scheduleRules(app, null)
+        assertTrue("no scheduled rules, no job", wm.getWorkInfosForUniqueWork("rules.scheduled").get().all { it.state == androidx.work.WorkInfo.State.CANCELLED })
+    }
+
+    private fun addServerAccount() = runBlocking {
+        graph.store.saveAccount(dev.aarso.mail.model.Account(email = "me@mailbox.org", displayName = "Me", providerId = "mailboxorg", protocol = IncomingProtocol.IMAP,
+            incoming = ServerEndpoint("imap.mailbox.org", 993, Security.SSL_TLS, "me@mailbox.org"), auth = AuthKind.PASSWORD, secret = SecretRef("t2")))
+    }
+
+    @Test fun ruleEditorEmpty() {
+        show("rule-editor-empty", waitFor = "When mail arrives") { dev.aarso.mail.app.ui.rules.RuleEditor(null) {} }
+        rule.onNodeWithText("+ Add condition").assertExists()
+        rule.onNodeWithText("+ Add action").assertExists()
+        rule.onAllNodesWithText("any of these", substring = true).assertCountEquals(0)      // groups appear only with a second condition
+        rule.onNodeWithText("Save").assertExists()
+    }
+
+    @Test fun ruleEditorGroup() {
+        val r = MailRule(name = "Old Acme mail", query = "", actions = listOf(RuleAction.Archive), condition = dev.aarso.mail.model.Condition.All(listOf(
+            dev.aarso.mail.model.Condition.Query("from:@acme.io"), dev.aarso.mail.model.Condition.AgeOver(14 * 24 * 60), dev.aarso.mail.model.Condition.Not(dev.aarso.mail.model.Condition.IsReply))))
+        show("rule-editor-group", waitFor = "all of these") { dev.aarso.mail.app.ui.rules.RuleEditor(r) {} }
+        rule.onNodeWithText("older than 2 weeks").assertExists()
+        rule.onNodeWithText("is a reply").assertExists()
+    }
+
+    @Test fun ruleEditorShowsAConflictInOneLine() {
+        runBlocking { graph.store.saveRule(MailRule(name = "Receipts", query = "from:@acme.io", actions = listOf(RuleAction.MoveTo(mailbox = "Receipts")))) }
+        val r = MailRule(name = "Finance", query = "from:@acme.io", actions = listOf(RuleAction.MoveTo(mailbox = "Finance")))
+        show("rule-editor-conflict", waitFor = "different folders") { dev.aarso.mail.app.ui.rules.RuleEditor(r) {} }
+        rule.onAllNodesWithText("different folders", substring = true).assertCountEquals(1)
+    }
+
+    @Test fun ruleEditorSaysWhyARuleStaysOnThePhone() {
+        addServerAccount()
+        val r = MailRule(name = "Newsletters", query = "category:newsletters", actions = listOf(RuleAction.Archive))
+        show("rule-editor-not-portable", waitFor = "Runs on this phone") { dev.aarso.mail.app.ui.rules.RuleEditor(r) {} }
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("decided on this phone", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Runs on this phone").assertExists()
+    }
+
+    @Test fun ruleEditorSaysWhenTheServerCanDoIt() {
+        addServerAccount()
+        val r = MailRule(name = "Acme", query = "from:@acme.io", actions = listOf(RuleAction.Star))
+        show("rule-editor-server", waitFor = "Runs on the server") { dev.aarso.mail.app.ui.rules.RuleEditor(r) {} }
+        rule.onNodeWithText("Keep it on this phone").assertExists()
+    }
+
+    @Test fun theAssistantsRuleProposalOpensARealRuleInTheEditor() {
+        runBlocking {
+            graph.assistant.apply(listOf(dev.aarso.mail.ai.ProposedAction(dev.aarso.mail.ai.ActionKind.MAKE_RULE, "Archive Acme mail", query = "from:@acme.io", arg = "archive")), state)
+        }
+        val open = state.stack.last() as Screen.RuleEditor
+        val r = open.rule!!
+        assertEquals("from:@acme.io", r.query); assertEquals(listOf<RuleAction>(RuleAction.Archive), r.actions)
+        assertEquals(dev.aarso.mail.model.Trigger.OnArrival, r.trigger); assertEquals(dev.aarso.mail.model.Condition.Query("from:@acme.io"), r.effectiveCondition)
+        assertEquals(dev.aarso.mail.model.RunLocation.AUTO, r.runLocation); assertFalse(r.confirmed)
+        show("rule-editor-from-assistant", waitFor = "Archive Acme mail") { dev.aarso.mail.app.ui.rules.RuleEditor(r) {} }
+    }
+
+    @Test fun settingsSwitchesForTheSuggestionsAndTheAssistant() {
+        // The store build does not declare photo access, so the screenshot switch is there only in a build that does.
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        org.robolectric.Shadows.shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).apply {
+            requestedPermissions = arrayOf(*(requestedPermissions ?: emptyArray<String>()), android.Manifest.permission.READ_MEDIA_IMAGES)
+        }
+        show("settings-switches", waitFor = "Offer what I just copied") { dev.aarso.mail.app.ui.settings.SettingsScreen {} }
+        assertTrue(graph.settings.value.suggestClipboard); assertTrue(graph.settings.value.assistantAuto); assertFalse(graph.settings.value.suggestScreenshots)
+        rule.onNodeWithText("Offer what I just copied").performScrollTo().performClick()
+        rule.waitUntil(5_000) { !graph.settings.value.suggestClipboard }
+        rule.onNodeWithText("Assistant looks through new mail by itself").performScrollTo().performClick()
+        rule.waitUntil(5_000) { !graph.settings.value.assistantAuto }
+        // The screenshot switch asks for photo access; the test bridge refuses, so it stays off and says why.
+        rule.onNodeWithText("Offer my latest screenshot").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertFalse(graph.settings.value.suggestScreenshots)
+    }
+
+    @Test fun withoutPhotoAccessTheScreenshotOfferIsNotShown() {
+        show("settings-no-photos", waitFor = "Offer what I just copied") { dev.aarso.mail.app.ui.settings.SettingsScreen {} }
+        rule.onAllNodesWithText("Offer my latest screenshot").assertCountEquals(0)
+    }
+
+    private fun setUp(address: String, waitFor: String, name: String) {
+        show("$name-address", waitFor = "WORKS WITH") { dev.aarso.mail.app.ui.accounts.AccountSetupScreen(null) {} }
+        rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performTextInput(address)
+        rule.onNodeWithText("Continue").performClick()
+        rule.waitUntil(20_000) { rule.onAllNodesWithText(waitFor, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/screens/$name.png")
+    }
+
+    // This build is registered with neither Google nor Microsoft, as a build without those ids always is.
+    @Test fun gmailAsksForAnAppPasswordAndSaysHowToMakeOne() {
+        setUp("ada@gmail.com", "myaccount.google.com/apppasswords", "setup-gmail")
+        rule.onNodeWithText("Create an app password").assertExists()
+        rule.onAllNodesWithText("Gmail account").assertCountEquals(0)
+    }
+
+    @Test fun outlookSaysItCannotBeAddedInsteadOfAskingForAPassword() {
+        setUp("ada@outlook.com", "isn't registered with Microsoft yet", "setup-outlook")
+        rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).assertCountEquals(0)
+        rule.onNodeWithText("Go back").performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Continue").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun oneProvidersServersDoNotTurnUpForTheNextAddress() {
+        setUp("ada@outlook.com", "isn't registered with Microsoft yet", "setup-again")
+        rule.onNodeWithText("Go back").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Enter servers myself").performClick()
+        rule.waitForIdle()
+        rule.onAllNodesWithText("outlook.office365.com").assertCountEquals(0)
+        rule.onNodeWithText("imap.example.com").assertExists() // the placeholder: the field is empty
+    }
+
+    @Test fun theServerFormScrollsToItsEnd() {
+        show("servers-top", waitFor = "WORKS WITH") { AppRootWithSetup() }
+        rule.onNodeWithText("Enter servers myself").performClick()
+        rule.waitForIdle()
+        rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[3].performClick()
+        rule.onAllNodesWithText("None")[0].performClick()
+        rule.waitForIdle()
+        repeat(3) { rule.onRoot().performTouchInput { swipe(androidx.compose.ui.geometry.Offset(width * 0.05f, height * 0.62f), androidx.compose.ui.geometry.Offset(width * 0.05f, height * 0.25f), 300) }; rule.waitForIdle() }
+        rule.onRoot().captureRoboImage("build/screens/servers-end.png")
+        rule.onNodeWithText("your password can be read on the way", substring = true).assertIsDisplayed()
+    }
+
+    @Composable private fun AppRootWithSetup() { androidx.compose.runtime.LaunchedEffect(Unit) { state.open(Screen.AccountSetup()) }; AppRoot(state) }
+
+    @Test fun typingOnAPhysicalKeyboardNeverRunsAShortcut() {
+        val a = runBlocking { graph.store.accounts().first() }
+        val inbox = runBlocking { graph.store.pendingOpCount() }
+        state.compose(Drafts.new(a))
+        show("typing", waitFor = "Subject") { AppRoot(state) }
+        val body = rule.onNodeWithContentDescription("Subject")
+        body.performClick()
+        body.performKeyInput {
+            for (k in listOf(androidx.compose.ui.input.key.Key.C, androidx.compose.ui.input.key.Key.E, androidx.compose.ui.input.key.Key.G, androidx.compose.ui.input.key.Key.J, androidx.compose.ui.input.key.Key.E)) pressKey(k)
+        }
+        rule.waitForIdle()
+        assertEquals("no second draft was opened", 2, state.tabs.size)
+        assertEquals("nothing was archived", inbox, runBlocking { graph.store.pendingOpCount() })
+        assertTrue("and every letter arrived", rule.onAllNodesWithText("cegje").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun protonSaysWhyItNeedsAComputer() = setUp("ada@proton.me", "Proton Mail Bridge", "setup-proton")
+
+    @Test fun aPasswordProviderShowsWhatToTurnOnFirst() = setUp("ada@gmx.net", "POP3/IMAP access", "setup-gmx")
+
+    @Test fun privacyPolicyIsReadableInTheApp() {
+        show("privacy", waitFor = "The short version") { dev.aarso.mail.app.ui.settings.PrivacyScreen {} }
+        rule.onNodeWithText("the text of your mail is sent to that provider", substring = true).assertExists()
     }
 
     @Test fun reader() = show("reader", waitFor = "refund") { ReaderScreen(firstId, emptyList()) {} }

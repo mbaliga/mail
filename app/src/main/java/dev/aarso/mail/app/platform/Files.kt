@@ -55,15 +55,22 @@ class Files(private val context: Context) : AttachmentLoader {
      * them ([prune]).
      */
     suspend fun stage(bytes: ByteArray, name: String, mime: String): DraftAttachment = withContext(Dispatchers.IO) {
-        val f = File(outgoingDir, "${System.nanoTime()}-" + name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_").take(100).ifBlank { "file" })
+        val f = outgoingFile(name)
         f.writeBytes(bytes)
-        DraftAttachment(FileProvider.getUriForFile(context, "${context.packageName}.files", f).toString(), name, mime, bytes.size.toLong())
+        outgoing(f, name, mime)
     }
 
-    /** Copy something another app shared (a screenshot, a clipboard image) into [stage]'s storage. */
+    private fun outgoingFile(name: String) =
+        File(outgoingDir, "${System.nanoTime()}-" + name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]"), "_").take(100).ifBlank { "file" })
+
+    private fun outgoing(f: File, name: String, mime: String) =
+        DraftAttachment(FileProvider.getUriForFile(context, "${context.packageName}.files", f).toString(), name, mime, f.length())
+
+    /** Copy something another app shared (a file, a screenshot, a clipboard image) into [stage]'s storage. Null when it can't be read. */
     suspend fun stageFrom(uri: Uri, name: String, mime: String): DraftAttachment? = withContext(Dispatchers.IO) {
-        val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: return@withContext null
-        stage(bytes, name, mime)
+        val f = outgoingFile(name)
+        val copied = runCatching { context.contentResolver.openInputStream(uri)?.use { from -> f.outputStream().use { from.copyTo(it) } } }.getOrNull()
+        if (copied == null) { f.delete(); null } else outgoing(f, name, mime)
     }
 
     /** Remove staged files older than [olderThanMs] that no draft or outbox row refers to. */

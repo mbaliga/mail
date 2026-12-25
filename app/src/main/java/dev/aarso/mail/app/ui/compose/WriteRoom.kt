@@ -41,6 +41,7 @@ import dev.aarso.mail.app.ui.components.shortWhen
 import dev.aarso.mail.app.ui.theme.Palette
 import dev.aarso.mail.app.ui.theme.Type
 import dev.aarso.mail.store.OutboxItem
+import dev.aarso.mail.store.OutboxState
 import kotlinx.coroutines.launch
 
 /**
@@ -108,25 +109,34 @@ fun WriteRoom(onOpen: (Screen) -> Unit) {
 fun OutboxRow(o: OutboxItem, dark: Boolean) {
     val app = LocalApp.current
     val g = app.graph
-    val scope = rememberCoroutineScope()
     val ink = if (dark) Palette.RoomInk else Palette.SheetInk
     val dim = if (dark) Palette.RoomInkDim else Palette.SheetInkDim
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(o.draft.subject.ifBlank { "(no subject)" }, style = Type.body.copy(color = ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val state = when (o.state) {
-                "QUEUED" -> if (o.sendAt > System.currentTimeMillis() + 60_000) "sends ${fullWhen(o.sendAt)}" else "sending"
-                "FAILED" -> "not sent: ${o.lastError ?: "error"}"
-                else -> o.state.lowercase()
+    val action = if (dark) Palette.Window else Palette.Navy
+    val stopped = o.state == OutboxState.FAILED || o.state == OutboxState.UNSURE
+    // These run in the app's scope: the row, and its own scope with it, is gone as soon as one of these has worked.
+    val edit: @Composable () -> Unit = {
+        TextAction("Edit", action, { g.scope.launch { g.outbox.recall(o.id)?.let { app.compose(it) } } })
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(o.draft.subject.ifBlank { "(no subject)" }, style = Type.body.copy(color = ink), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val state = when (o.state) {
+                    OutboxState.QUEUED -> if (o.sendAt > System.currentTimeMillis() + 60_000) "sends ${fullWhen(o.sendAt)}" else "sending"
+                    OutboxState.FAILED -> "not sent: ${o.lastError ?: "error"}"
+                    OutboxState.UNSURE -> "may have been sent. Check before sending it again."
+                    OutboxState.FILING -> "sent, not in your Sent folder yet"
+                    else -> "sending"
+                }
+                Text("to ${(o.draft.to + o.draft.cc + o.draft.bcc).joinToString(", ") { it.shortName() }} · $state", style = Type.small.copy(color = if (stopped) Palette.Danger else dim), maxLines = 3)
             }
-            Text("to ${o.draft.to.joinToString(", ") { it.shortName() }} · $state", style = Type.small.copy(color = if (o.state == "FAILED") Palette.Danger else dim), maxLines = 2)
+            if (o.state == OutboxState.QUEUED) edit()
         }
-        TextAction("Edit", if (dark) Palette.Window else Palette.Navy, {
-            scope.launch { g.outbox.recall(o.id)?.let { app.compose(g.store.saveDraft(it)) } }
-        })
-        if (o.state == "FAILED") TextAction("Retry", if (dark) Palette.Window else Palette.Navy, {
-            scope.launch { g.store.setOutboxState(o.id, "QUEUED", null, System.currentTimeMillis()); g.scheduleOutbox() }
-        })
+        if (stopped) Row {
+            TextAction("Send again", action, { g.scope.launch { if (g.outbox.sendAgain(o.id)) g.scheduleOutbox() } })
+            edit()
+            TextAction("Discard", action, { g.scope.launch { g.outbox.discard(o.id) } })
+        }
     }
     Hairline(color = if (dark) Palette.RoomHairline else Palette.Hairline)
 }

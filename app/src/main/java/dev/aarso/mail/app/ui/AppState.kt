@@ -40,6 +40,7 @@ sealed interface Screen {
         override fun hashCode() = name.hashCode() * 31 + raw.contentHashCode()
     }
     data object Shortcuts : Screen
+    data object Privacy : Screen
 }
 
 /** What the activity can do for Compose code: results, pickers, consent screens. */

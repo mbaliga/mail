@@ -363,7 +363,8 @@ fun LineField(
                     value = value, onValueChange = onChange, singleLine = singleLine,
                     textStyle = style.copy(color = ink), cursorBrush = SolidColor(if (dark) Palette.Accent else Palette.Navy),
                     keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, visualTransformation = visualTransformation,
-                    modifier = Modifier.fillMaxWidth(),
+                    // The placeholder goes once something is typed; a screen reader still needs to say what the field is for.
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = placeholder },
                 )
             }
             trailing?.invoke(this)

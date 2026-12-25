@@ -125,6 +125,20 @@ class AccountConnector(
         return client
     }
 
+    private suspend fun verifySending(account: Account, host: String) {
+        try {
+            smtp(account).quit()
+        } catch (e: AuthenticationException) {
+            // A subclass means "ask the person for consent": that must reach the screen untouched.
+            if (e.javaClass != AuthenticationException::class.java) throw e
+            throw dev.aarso.mail.discovery.SendingFailedException(host, e.serverText, "it refused the sign-in")
+        } catch (e: dev.aarso.mail.net.CertificateException) {
+            throw e
+        } catch (e: MailException) {
+            throw dev.aarso.mail.discovery.SendingFailedException(host, null, e.message ?: "no answer")
+        }
+    }
+
     /** Verify an account before saving it: sign in to incoming and outgoing, then hang up. */
     suspend fun verify(account: Account) {
         when (account.protocol) {
@@ -133,7 +147,7 @@ class AccountConnector(
             dev.aarso.mail.model.IncomingProtocol.POP3 -> pop3(account).quit()
         }
         if (account.protocol != dev.aarso.mail.model.IncomingProtocol.JMAP || account.outgoing != null) {
-            if (account.outgoing != null) smtp(account).quit()
+            if (account.outgoing != null) verifySending(account, account.outgoing.host)
         }
     }
 }

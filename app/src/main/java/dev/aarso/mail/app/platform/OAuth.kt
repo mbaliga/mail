@@ -46,11 +46,12 @@ class ConsentRequiredException(val consent: ConsentNeeded) : AuthenticationExcep
  * **Gmail** uses Google's on-device Authorization API (Play services): no client secret, no backend,
  * consent shown by the system, tokens refreshed by Play services. It needs the app registered once in
  * a Google Cloud project (package name + signing certificate) with the `https://mail.google.com/`
- * scope — see README → "Sign-in setup". Until then, Gmail works with an app password.
+ * scope — see README → "Sign-in setup". A build that is not registered (`GOOGLE_SIGN_IN_ENABLED` unset) never offers
+ * it, and Gmail works with an app password.
  *
  * **Microsoft** (Outlook.com and Microsoft 365) uses AppAuth with PKCE against the Microsoft identity
  * platform, with the refreshable [AuthState] sealed in the Keystore. Its client id comes from
- * `MICROSOFT_CLIENT_ID` in local.properties.
+ * `MICROSOFT_CLIENT_ID` in local.properties; without one, Microsoft accounts are shown as unavailable.
  */
 class AndroidTokenProvider(
     private val context: Context,
@@ -83,7 +84,11 @@ class AndroidTokenProvider(
         val result = try {
             Identity.getAuthorizationClient(context).authorize(googleRequest(email)).await()
         } catch (e: Exception) {
-            throw AuthenticationException("Google sign-in isn't available: ${e.message}. Use an app password, or see README → Sign-in setup.")
+            // Offline is worth retrying and is not a rejected sign-in; anything else means Google won't do it for this app here.
+            if ((e as? com.google.android.gms.common.api.ApiException)?.statusCode == com.google.android.gms.common.api.CommonStatusCodes.NETWORK_ERROR) {
+                throw dev.aarso.mail.net.MailException("Google can't be reached right now")
+            }
+            throw AuthenticationException("Google sign-in isn't available on this phone. Use an app password instead.")
         }
         val token = result.accessToken
         if (token != null && !result.hasResolution()) {
@@ -110,6 +115,12 @@ class AndroidTokenProvider(
     )
 
     val microsoftConfigured: Boolean get() = BuildConfig.MICROSOFT_CLIENT_ID.isNotBlank()
+
+    /** The providers whose own sign-in page this build may open; see [dev.aarso.mail.discovery.SignIn]. */
+    val registered: Set<String> = buildSet {
+        if (BuildConfig.GOOGLE_SIGN_IN) add("google")
+        if (microsoftConfigured) add("microsoft")
+    }
 
     /** The consent screen intent for a new Microsoft account; its result goes to [completeMicrosoft]. */
     fun microsoftSignInIntent(activity: Activity, loginHint: String): Intent {
@@ -165,7 +176,7 @@ class AndroidTokenProvider(
 
     companion object {
         const val GMAIL_SCOPE = "https://mail.google.com/"
-        const val MS_REDIRECT = "dev.aarso.mail://oauth2redirect"
+        const val MS_REDIRECT = "com.asoc.youvegotmail://oauth2redirect"
         val MS_SCOPES = listOf(
             "offline_access", "openid", "email", "profile",
             "https://outlook.office.com/IMAP.AccessAsUser.All",

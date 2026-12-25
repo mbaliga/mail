@@ -236,6 +236,16 @@ object HeaderParams {
  */
 object AddressParser {
 
+    /** [to] plus the addresses still [typed] in the field, or null when any of it is not an address. */
+    fun takeTyped(to: List<EmailAddress>, typed: String): List<EmailAddress>? {
+        if (typed.isBlank()) return to
+        val parts = typed.split(',', ';').filter { it.isNotBlank() }
+        val parsed = parseList(typed.replace(';', ','))
+        val usable = parsed.all { a -> a.address.none(Char::isWhitespace) && a.address.substringBeforeLast('@', "").isNotEmpty() && a.address.substringAfterLast('@', "").isNotEmpty() }
+        if (!usable || parsed.isEmpty() || (parsed.size < parts.size && '"' !in typed)) return null
+        return (to + parsed).distinctBy { it.normalized }
+    }
+
     fun parseList(raw: String?): List<EmailAddress> {
         if (raw.isNullOrBlank()) return emptyList()
         return splitTopLevel(raw).mapNotNull { parseOne(it) }

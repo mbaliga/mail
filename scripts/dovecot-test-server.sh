@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Start a throwaway mail server for the tests in mail-core/src/test/kotlin/dev/aarso/mail/it: a real
+# Dovecot (IMAP, POP3, ManageSieve) and scripts/smtp-test-server.py, which puts what it accepts into
+# the same mailbox. Everything lives under the directory given; nothing outside it is touched.
+# Needs: dovecot-core dovecot-imapd dovecot-pop3d dovecot-sieve dovecot-managesieved openssl, and
+# python3 with aiosmtpd. Run as root (Dovecot drops its own privileges).
+#
+#   scripts/dovecot-test-server.sh start /tmp/ygm-dovecot   then  MAIL_DOVECOT=/tmp/ygm-dovecot ./gradlew :mail-core:test
+#   scripts/dovecot-test-server.sh stop  /tmp/ygm-dovecot
+#
+# Invented credentials for an invented mailbox: ada@example.test / correct horse
+set -euo pipefail
+cmd="${1:?start|stop}"; dir="${2:?directory}"
+if [ "$cmd" = stop ]; then
+  doveadm -c "$dir/dovecot.conf" stop || true
+  [ -f "$dir/smtp.pid" ] && kill "$(cat "$dir/smtp.pid")" || true
+  exit 0
+fi
+here="$(cd "$(dirname "$0")" && pwd)"
+
+mkdir -p "$dir/run" "$dir/mail/ada" "$dir/tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=ygm test" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+  -keyout "$dir/tls/key.pem" -out "$dir/tls/cert.pem" 2>/dev/null
+echo 'ada@example.test:{PLAIN}correct horse' > "$dir/users"
+chown -R nobody "$dir/mail"
+chmod 755 "$dir" "$dir/tls"; chmod 644 "$dir/users" "$dir/tls/cert.pem"
+
+cat > "$dir/dovecot.conf" <<EOF
+protocols = imap pop3 sieve
+base_dir = $dir/run
+log_path = $dir/dovecot.log
+listen = ${MAIL_DOVECOT_LISTEN:-127.0.0.1}
+default_login_user = nobody
+default_internal_user = nobody
+default_internal_group = nogroup
+ssl = yes
+ssl_cert = <$dir/tls/cert.pem
+ssl_key = <$dir/tls/key.pem
+# Plaintext sign-in is allowed only so the emulator check can use it on its own private network.
+disable_plaintext_auth = no
+auth_mechanisms = plain login
+first_valid_uid = 1
+mail_location = maildir:$dir/mail/%n/Maildir
+passdb {
+  driver = passwd-file
+  args = $dir/users
+}
+userdb {
+  driver = static
+  args = uid=nobody gid=nogroup home=$dir/mail/%n
+}
+service imap-login {
+  inet_listener imap {
+    port = 10143
+  }
+  inet_listener imaps {
+    port = 10993
+  }
+}
+service pop3-login {
+  inet_listener pop3 {
+    port = 10110
+  }
+  inet_listener pop3s {
+    port = 10995
+  }
+}
+service managesieve-login {
+  inet_listener sieve {
+    port = 14190
+  }
+}
+plugin {
+  sieve = file:~/sieve;active=~/.dovecot.sieve
+}
+namespace inbox {
+  inbox = yes
+  mailbox Sent {
+    special_use = \\Sent
+    auto = subscribe
+  }
+  mailbox Drafts {
+    special_use = \\Drafts
+    auto = subscribe
+  }
+  mailbox Trash {
+    special_use = \\Trash
+    auto = subscribe
+  }
+  mailbox Junk {
+    special_use = \\Junk
+    auto = subscribe
+  }
+  mailbox Archive {
+    special_use = \\Archive
+    auto = subscribe
+  }
+}
+EOF
+dovecot -c "$dir/dovecot.conf"
+MAIL_DOVECOT_LISTEN="${MAIL_DOVECOT_LISTEN:-127.0.0.1}" nohup python3 "$here/smtp-test-server.py" "$dir" > "$dir/smtp.log" 2>&1 &
+echo $! > "$dir/smtp.pid"
+up() { (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
+for _ in $(seq 1 100); do up 10143 && up 10587 && up 10465 && exit 0; sleep 0.1; done
+echo "The test mail server did not start:" >&2; cat "$dir/dovecot.log" "$dir/smtp.log" >&2; exit 1

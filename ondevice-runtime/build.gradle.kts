@@ -22,4 +22,7 @@ dependencies {
     api(project(":mail-ai"))
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.mediapipe.tasks.genai)
+    // MediaPipe asks for 4.26.1, where a crafted message can overflow the stack (CVE-2024-7254).
+    // 4.27.5 is the nearest version with the fix.
+    constraints { implementation(libs.protobuf.javalite) }
 }

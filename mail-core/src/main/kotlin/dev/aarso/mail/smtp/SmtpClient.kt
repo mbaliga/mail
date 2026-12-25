@@ -115,8 +115,11 @@ class SmtpClient(
      * Send one message. [message] is the RFC 5322 bytes from MimeBuilder (no Bcc header). Recipients
      * are the envelope — To, Cc and Bcc — and partial rejection fails the whole send, because a
      * message that silently skipped one recipient is worse than one that visibly failed.
+     *
+     * [onHandOver] runs just before the line that ends the message. Until then the server cannot have taken it;
+     * after it, no answer means nobody knows.
      */
-    suspend fun send(from: String, recipients: List<String>, message: ByteArray) = io {
+    suspend fun send(from: String, recipients: List<String>, message: ByteArray, onHandOver: suspend () -> Unit = {}) = io {
         require(recipients.isNotEmpty()) { "No recipients" }
         val limit = maxSize
         if (limit != null && message.size > limit) {
@@ -139,12 +142,19 @@ class SmtpClient(
             }
         }
         expect(command("DATA"), 354)
-        val out = transport!!.output
+        val t = transport!!
+        val out = t.output
         out.write(dotStuff(message))
+        out.flush()
+        onHandOver()
+        // Servers scan a message before they answer; RFC 5321 (4.5.3.2.6) asks for minutes of patience here.
+        t.setReadTimeout(FINAL_REPLY_MS)
         out.write(".\r\n".toByteArray())
         out.flush()
         log.line('>', ".  (${message.size} bytes)")
-        expect(read(), 250)
+        val answer = read()
+        t.setReadTimeout(QUIT_MS)
+        expect(answer, 250)
     }
 
     suspend fun quit() {
@@ -190,6 +200,9 @@ class SmtpClient(
     private suspend fun <T> io(block: suspend () -> T): T = mutex.withLock { withContext(Dispatchers.IO) { block() } }
 
     companion object {
+        private const val FINAL_REPLY_MS = 5 * 60_000
+        private const val QUIT_MS = 10_000
+
         /** CRLF-normalise and dot-stuff (RFC 5321 §4.5.2). Always ends with CRLF. */
         fun dotStuff(message: ByteArray): ByteArray {
             val out = ByteArrayOutputStream(message.size + 64)
