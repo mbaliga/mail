@@ -43,13 +43,14 @@ object MailWidgets {
     /** Redraw when what they show changes: at once, then at most every few seconds while a sync is writing. */
     fun follow(g: AppGraph) {
         WidgetKit.followTextSize(g.context, *ALL)
-        g.scope.launch(Dispatchers.IO) { WidgetKit.offerPreviews(g.context, *ALL) }
+        g.scope.launch(Dispatchers.IO) { runCatching { WidgetKit.offerPreviews(g.context, *ALL) } }
         g.scope.launch {
             val stored = g.store.db.changes.filter { changed -> changed.any { it in TABLES } }.map { }
             val checked = g.sync.state.map { s -> s.mapValues { it.value.lastSuccessAt to it.value.needsReauth } }.distinctUntilChanged().drop(1).map { }
             merge(stored, checked).onStart { emit(Unit) }.conflate().collect {
+                // A home screen that can't be reached is no reason to bring the mail down.
                 runCatching { keepChecks(g) }
-                WidgetKit.refresh(g.context, *ALL)
+                runCatching { WidgetKit.refresh(g.context, *ALL) }
                 delay(3_000)
             }
         }

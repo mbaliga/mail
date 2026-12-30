@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Every word the home screen widgets show or speak. -->
 <resources>
-    <string name="mw_no_account">No account</string>
-    <string name="mw_no_account_body">Add one to see mail here.</string>
+    <string name="mw_no_account">Set up</string>
+    <string name="mw_no_account_body">Add an account.</string>
     <string name="mw_trouble">Can\'t open</string>
     <string name="mw_trouble_body">Open the app to see why.</string>
     <string name="mw_checked">Checked %s</string>
@@ -25,7 +25,7 @@
     <string name="mw_people_about">Unread mail from people. Names stay hidden until you press Show</string>
     <string name="mw_people">People</string>
     <plurals name="mw_replies"><item quantity="one">%,d reply to you</item><item quantity="other">%,d replies to you</item></plurals>
-    <string name="mw_no_people">None unread</string>
+    <string name="mw_no_people">None</string>
     <string name="mw_no_people_body">Mail from people shows here.</string>
     <string name="mw_show">Show</string>
     <string name="mw_hide">Hide</string>
@@ -37,7 +37,7 @@
     <string name="mw_starred_about">Mail you starred. Names stay hidden until you press Show</string>
     <string name="mw_starred">Starred</string>
     <plurals name="mw_starred_mail"><item quantity="one">%,d starred</item><item quantity="other">%,d starred</item></plurals>
-    <string name="mw_no_starred">None yet</string>
+    <string name="mw_no_starred">None</string>
     <string name="mw_no_starred_body">Mail you star shows here.</string>
 
     <string name="mw_day_name">Today</string>

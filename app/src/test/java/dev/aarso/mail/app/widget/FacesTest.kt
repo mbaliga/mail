@@ -45,7 +45,7 @@ class FacesTest {
             say.unread(UnreadFacts(emptyList(), 0, 0, 0)), say.people(none, false, press), say.starred(none, true, press),
             say.day(DayFacts(false, LocalDate.of(2026, 12, 30), listOf(0), 0, 0, false)), say.snoozed(SnoozedFacts(false, 0, 0)), say.send(SendFacts(false, 0, 0, 0, 0, 0)), say.quick(false),
         )) {
-            assertEquals("No account", f.title)
+            assertEquals("Set up", f.title)
             assertEquals("setup", opens(f.tap))
             assertTrue(f.rows.isEmpty() && f.pads.isEmpty())
         }
@@ -86,7 +86,7 @@ class FacesTest {
             assertFalse("the screen reader's summary keeps names to the rows", shown.says.contains("Meera"))
         }
         val none = say.people(ListFacts(true, 0, 0, emptyList(), now), true, press)
-        assertEquals("None unread", none.title)
+        assertEquals("None", none.title)
         assertTrue(none.pads.isEmpty())
     }
 
