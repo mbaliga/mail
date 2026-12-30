@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every word the home screen widgets show or speak. -->
+<resources>
+    <string name="mw_no_account">Set up</string>
+    <string name="mw_no_account_body">Add an account.</string>
+    <string name="mw_trouble">Can\'t open</string>
+    <string name="mw_trouble_body">Open the app to see why.</string>
+    <string name="mw_checked">Checked %s</string>
+    <string name="mw_last_checked">Last checked %s</string>
+    <string name="mw_next">Next: %s</string>
+    <string name="mw_more">+%d more</string>
+
+    <string name="mw_unread_name">Unread</string>
+    <string name="mw_unread_about">Unread mail, inbox by inbox</string>
+    <string name="mw_unread">You\'ve got</string>
+    <plurals name="mw_unread_mail"><item quantity="one">%,d unread</item><item quantity="other">%,d unread</item></plurals>
+    <plurals name="mw_from_people"><item quantity="one">%,d from a person</item><item quantity="other">%,d from people</item></plurals>
+    <string name="mw_none_from_people">None from people</string>
+    <string name="mw_nothing_unread">All read</string>
+    <string name="mw_not_checked">Not checked</string>
+    <string name="mw_not_checked_body">Open the app to check.</string>
+    <string name="mw_sign_in">Sign in again</string>
+
+    <string name="mw_people_name">People</string>
+    <string name="mw_people_about">Unread mail from people. Names stay hidden until you press Show</string>
+    <string name="mw_people">People</string>
+    <plurals name="mw_replies"><item quantity="one">%,d reply to you</item><item quantity="other">%,d replies to you</item></plurals>
+    <string name="mw_no_people">None</string>
+    <string name="mw_no_people_body">Mail from people shows here.</string>
+    <string name="mw_show">Show</string>
+    <string name="mw_hide">Hide</string>
+    <string name="mw_no_sender">No sender</string>
+    <string name="mw_no_subject">No subject</string>
+    <string name="mw_code">A code to sign in</string>
+
+    <string name="mw_starred_name">Starred</string>
+    <string name="mw_starred_about">Mail you starred. Names stay hidden until you press Show</string>
+    <string name="mw_starred">Starred</string>
+    <plurals name="mw_starred_mail"><item quantity="one">%,d starred</item><item quantity="other">%,d starred</item></plurals>
+    <string name="mw_no_starred">None</string>
+    <string name="mw_no_starred_body">Mail you star shows here.</string>
+
+    <string name="mw_day_name">Today</string>
+    <string name="mw_day_about">How much mail came today, next to the six days before</string>
+    <plurals name="mw_arrived"><item quantity="one">%,d arrived</item><item quantity="other">%,d arrived</item></plurals>
+    <plurals name="mw_still_unread"><item quantity="one">%,d still unread</item><item quantity="other">%,d still unread</item></plurals>
+    <string name="mw_all_read">All read</string>
+    <string name="mw_day_none">None yet</string>
+    <string name="mw_day_not_checked">Not checked</string>
+    <string name="mw_days_before">The days before: %s</string>
+
+    <string name="mw_snoozed_name">Snoozed</string>
+    <string name="mw_snoozed_about">How much mail is snoozed and when it comes back</string>
+    <string name="mw_snoozed">Snoozed</string>
+    <string name="mw_none">None</string>
+    <string name="mw_no_snoozed_body">Snoozed mail waits here.</string>
+
+    <string name="mw_send_name">To send</string>
+    <string name="mw_send_about">Mail that didn\'t go, mail that is waiting, and drafts</string>
+    <string name="mw_send">To send</string>
+    <plurals name="mw_not_sent"><item quantity="one">%,d not sent</item><item quantity="other">%,d not sent</item></plurals>
+    <string name="mw_not_sent_body">Still in the outbox</string>
+    <plurals name="mw_unsure"><item quantity="one">%,d unsure</item><item quantity="other">%,d unsure</item></plurals>
+    <string name="mw_unsure_about">May have gone</string>
+    <string name="mw_unsure_body">May have gone. Check before sending again.</string>
+    <plurals name="mw_waiting"><item quantity="one">%,d waiting</item><item quantity="other">%,d waiting</item></plurals>
+    <plurals name="mw_drafts"><item quantity="one">%,d draft</item><item quantity="other">%,d drafts</item></plurals>
+    <string name="mw_drafts_body">On this phone</string>
+    <string name="mw_nothing">Nothing</string>
+    <string name="mw_nothing_to_send_body">No drafts on this phone.</string>
+
+    <string name="mw_mail">Mail</string>
+    <string name="mw_quick_name">Quick start</string>
+    <string name="mw_quick_about">Write, find, inbox and drafts</string>
+    <string name="mw_write">Write</string>
+    <string name="mw_find">Find</string>
+    <string name="mw_inbox">Inbox</string>
+    <string name="mw_drafts_pad">Drafts</string>
+
+    <!-- Made-up content for the launcher's widget list. -->
+    <string name="mw_sample_inbox_1">Harbour Mail</string>
+    <string name="mw_sample_inbox_2">Work</string>
+    <string-array name="mw_sample_people"><item>Meera Sathe</item><item>Tomas Quill</item><item>Ishaan Rao</item></string-array>
+    <string-array name="mw_sample_subjects"><item>Ferry times for Sunday</item><item>Your boat is ready</item><item>Lunch by the pier?</item></string-array>
+</resources>

@@ -246,6 +246,7 @@ class AppGraph(val context: Context) {
 
     fun start() {
         startIndexing()
+        dev.aarso.mail.app.widget.MailWidgets.follow(this)
         // The server's copy of the rules follows what the person defined — not the counters that tick every time a rule runs.
         scope.launch {
             store.observeRules().map { rs -> rs.map { it.copy(matchCount = 0, lastRunAt = 0) } }.distinctUntilChanged().debounce(2_000)

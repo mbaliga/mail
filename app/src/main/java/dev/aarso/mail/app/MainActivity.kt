@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.asystemofcells.crashrecovery.CrashRecovery
+import com.asystemofcells.widgetkit.WidgetKit
 import dev.aarso.mail.app.platform.PushService
 import dev.aarso.mail.app.ui.ActivityBridge
 import dev.aarso.mail.app.ui.AppRoot
@@ -33,6 +34,7 @@ import dev.aarso.mail.app.ui.LocalApp
 import dev.aarso.mail.app.ui.LocalBridge
 import dev.aarso.mail.app.ui.Screen
 import dev.aarso.mail.app.ui.theme.MailTheme
+import dev.aarso.mail.app.widget.WidgetOpen
 import dev.aarso.mail.model.DraftAttachment
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
@@ -162,6 +164,7 @@ class MainActivity : ComponentActivity(), ActivityBridge {
     private fun handle(intent: Intent?) {
         intent ?: return
         if (!::state.isInitialized) return
+        if (intent.data?.scheme == "widget") return openFromWidget(intent.getStringExtra(WidgetKit.EXTRA_OPEN))
         when (intent.action) {
             ACTION_OPEN_MESSAGE -> intent.getLongExtra(EXTRA_MESSAGE_ID, -1).takeIf { it > 0 }?.let { state.open(Screen.Reader(it)) }
             ACTION_OPEN_OUTBOX -> state.open(Screen.Outbox)
@@ -195,6 +198,15 @@ class MainActivity : ComponentActivity(), ActivityBridge {
                     state.compose(d.copy(attachments = atts, cc = cc))
                 }
             }
+        }
+    }
+
+    private fun openFromWidget(what: String?) {
+        when (val to = WidgetOpen.read(what, graph.accountsNow())) {
+            is WidgetOpen.To.Page -> state.open(to.screen)
+            is WidgetOpen.To.Room -> state.openRoom(to.edge)
+            WidgetOpen.To.Write -> state.compose(Drafts.new(graph.accountsNow().first()))
+            null -> Unit
         }
     }
 

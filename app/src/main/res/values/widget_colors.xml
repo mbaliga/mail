@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The widget kit's accent, set to this app's own blue (the count on the home screen). -->
+<resources>
+    <color name="wk_accent">#4A5CBA</color>
+    <color name="wk_accent_fill">#818AFF</color>
+</resources>

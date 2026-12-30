@@ -95,6 +95,15 @@ fun AppRoot(app: AppState) {
 
     val needsSetup = accounts.isEmpty()
 
+    LaunchedEffect(Unit) {
+        app.askedRoom.collect { edge ->
+            if (edge == null) return@collect
+            shell.closeAll()
+            if (edge != RoomEdge.HOME) shell.open(edge)
+            app.askedRoom.value = null
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(Palette.Field)) {
     Box(
         Modifier.weight(1f).fillMaxWidth().background(Palette.Field)
