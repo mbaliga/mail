@@ -134,7 +134,7 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_starred_info" />
         </receiver>
 
-        <receiver android:name=".widget.LaterWidget" android:exported="true" android:label="@string/mw_later_name">
+        <receiver android:name=".widget.SnoozedWidget" android:exported="true" android:label="@string/mw_snoozed_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="android.intent.action.LOCALE_CHANGED" />
@@ -142,7 +142,7 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_later_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_snoozed_info" />
         </receiver>
 
         <receiver android:name=".widget.QuickWidget" android:exported="true" android:label="@string/mw_quick_name">

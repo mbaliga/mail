@@ -91,8 +91,7 @@ class MailFactsTest {
         assertTrue(d.checkedToday)
         assertFalse("one account has not been asked today", facts(Checks(mapOf(a.id to now, b.id to now - 15 * HOUR))).day().checkedToday)
 
-        store.addReminder(newest.id, "followup", now + 40 * HOUR)
-        assertEquals(LaterFacts(true, 1, now + 19 * HOUR, 1, now + 40 * HOUR), facts().later())
+        assertEquals(SnoozedFacts(true, 1, now + 19 * HOUR), facts().snoozed())
     }
 
     @Test fun onlyDaysThePhoneKeeps() = runBlocking {

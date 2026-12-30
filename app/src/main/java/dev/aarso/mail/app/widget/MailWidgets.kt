@@ -35,9 +35,9 @@ import java.time.ZoneId
 object MailWidgets {
     private val ALL = arrayOf(
         UnreadWidget::class.java, PeopleWidget::class.java, DayWidget::class.java, SendWidget::class.java,
-        StarredWidget::class.java, LaterWidget::class.java, QuickWidget::class.java,
+        StarredWidget::class.java, SnoozedWidget::class.java, QuickWidget::class.java,
     )
-    private val TABLES = setOf("account", "mailbox", "message", "outbox", "draft", "reminder")
+    private val TABLES = setOf("account", "mailbox", "message", "outbox", "draft")
     private const val FILE = "checks"
 
     /** Redraw when what they show changes: at once, then at most every few seconds while a sync is writing. */
@@ -122,9 +122,9 @@ class DayWidget : MailWidget() {
     override fun sample(c: Context): Face = Faces(c).day(DayFacts(true, LocalDate.now(), listOf(14, 9, 17, 12, 6, 3, 9), 4, System.currentTimeMillis(), true))
 }
 
-class LaterWidget : MailWidget() {
-    override suspend fun face(say: Faces, facts: MailFacts, c: Context, id: Int) = say.later(facts.later())
-    override fun sample(c: Context): Face = Faces(c).later(LaterFacts(true, 3, tomorrowAtNine(), 1, 0))
+class SnoozedWidget : MailWidget() {
+    override suspend fun face(say: Faces, facts: MailFacts, c: Context, id: Int) = say.snoozed(facts.snoozed())
+    override fun sample(c: Context): Face = Faces(c).snoozed(SnoozedFacts(true, 3, tomorrowAtNine()))
     private fun tomorrowAtNine() = LocalDate.now().plusDays(1).atTime(9, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 }
 

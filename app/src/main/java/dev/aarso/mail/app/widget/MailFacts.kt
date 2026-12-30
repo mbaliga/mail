@@ -38,7 +38,7 @@ data class ListFacts(val hasAccount: Boolean, val total: Int, val part: Int, val
 /** [arrived]: one count a day, today last. Only days the phone keeps mail for. */
 data class DayFacts(val hasAccount: Boolean, val day: LocalDate, val arrived: List<Int>, val unread: Int, val checkedAt: Long, val checkedToday: Boolean)
 
-data class LaterFacts(val hasAccount: Boolean, val snoozed: Int, val nextBack: Long, val reminders: Int, val nextReminder: Long)
+data class SnoozedFacts(val hasAccount: Boolean, val snoozed: Int, val nextBack: Long)
 
 data class SendFacts(val hasAccount: Boolean, val notSent: Int, val unsure: Int, val waiting: Int, val nextSend: Long, val drafts: Int)
 
@@ -82,13 +82,9 @@ class MailFacts(private val store: MailStore, private val search: MailSearch, pr
         return DayFacts(accounts.isNotEmpty(), today, arrived, count(WidgetQueries.day(today, zone) + " is:unread"), checked, checked >= WidgetQueries.start(today, zone))
     }
 
-    suspend fun later(): LaterFacts {
+    suspend fun snoozed(): SnoozedFacts {
         val snoozed = search.search(search.parse(WidgetQueries.SNOOZED, natural = false), limit = 500)
-        val replies = store.dueReminders(Long.MAX_VALUE).filter { it.kind == "followup" && it.dueAt > now }
-        return LaterFacts(
-            store.accounts().isNotEmpty(), snoozed.total ?: snoozed.headers.size, snoozed.headers.minOfOrNull { it.snoozedUntil } ?: 0,
-            replies.size, replies.minOfOrNull { it.dueAt } ?: 0,
-        )
+        return SnoozedFacts(store.accounts().isNotEmpty(), snoozed.total ?: snoozed.headers.size, snoozed.headers.minOfOrNull { it.snoozedUntil } ?: 0)
     }
 
     suspend fun send(): SendFacts {

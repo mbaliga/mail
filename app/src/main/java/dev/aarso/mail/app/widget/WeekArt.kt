@@ -17,13 +17,14 @@ class WeekArt(private val arrived: List<Int>, private val letters: List<String>)
         val step = (w + gap) / arrived.size
         val named = h >= 56 * dp && step - gap >= 8 * dp
         val floor = if (named) h - 16 * dp else h.toFloat()
+        val top = 6 * dp
         val most = arrived.max().coerceAtLeast(1)
         val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         arrived.forEachIndexed { i, n ->
             val last = i == arrived.lastIndex
             val x = i * step
             // A day with nothing still has its place on the ground line.
-            val tall = if (n == 0) 2 * dp else maxOf(4 * dp, floor * n / most)
+            val tall = if (n == 0) 2 * dp else maxOf(4 * dp, (floor - top) * n / most)
             fill.color = if (last) today else past
             canvas.drawRect(x, floor - tall, x + step - gap, floor, fill)
             if (named) {

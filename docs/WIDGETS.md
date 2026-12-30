@@ -7,9 +7,9 @@ Seven widgets, drawn by Android with the app closed. All resize both ways, from 
 | Unread | "You've got 12 unread", then each inbox with its count | The unread list. An inbox opens that inbox |
 | People | How much unread mail is from people, and how much answers you. After Show: who and what | The same list. A message opens that message |
 | Today | How much arrived on the date it names, next to the six days before | That day's mail |
-| To send | Not sent, may have gone, waiting, drafts. The most pressing first | The outbox, or the drafts |
+| To send | Not sent, unsure if it went, waiting, drafts. The most pressing first | The outbox, or the drafts |
 | Starred | How many. After Show: who and what | The starred list. A message opens that message |
-| Later | How many are snoozed, when the next comes back, reply reminders | The snoozed list |
+| Snoozed | How many, and when the next comes back | The snoozed list |
 | Quick start | Write, Find, Inbox, Drafts | Opens there |
 
 No press sends, deletes, archives or marks anything.
@@ -25,7 +25,7 @@ No press sends, deletes, archives or marks anything.
 
 ## Honest states
 
-No account, never checked, nothing there, not checked today, sign in again, and "can't read the mail" each have their own words. "Today" carries its date, so it stays true if it is read tomorrow.
+No account, never checked, nothing there, not checked today, sign in again, and "can't open" each have their own words. "Today" carries its date, so it stays true if it is read tomorrow.
 
 ## Private
 

@@ -61,7 +61,7 @@ class Faces(private val c: Context, private val now: Long = System.currentTimeMi
             for (i in f.inboxes.sortedBy { !it.signIn }) face.row(
                 Face.Row(
                     i.name, if (i.signIn) s(R.string.mw_sign_in) else "", "%,d".format(locale, i.unread),
-                    if (i.signIn) R.drawable.mw_alert else R.drawable.mw_inbox, open(if (i.signIn) WidgetOpen.signIn(i.accountId) else WidgetOpen.inbox(i.accountId)),
+                    if (i.signIn) R.drawable.mw_alert else 0, open(if (i.signIn) WidgetOpen.signIn(i.accountId) else WidgetOpen.inbox(i.accountId)),
                 ),
             )
             if (f.inboxes.size > 2) face.more(f.inboxes.size, s(R.string.mw_more))
@@ -78,7 +78,7 @@ class Faces(private val c: Context, private val now: Long = System.currentTimeMi
 
     fun starred(f: ListFacts, shown: Boolean, press: PendingIntent?): Face = list(
         f, shown, press, s(R.string.mw_starred), R.drawable.mw_star, WidgetOpen.STARRED,
-        many(R.plurals.mw_messages, f.total), if (f.part > 0) many(R.plurals.mw_unread_mail, f.part) else "", s(R.string.mw_no_starred), s(R.string.mw_no_starred_body),
+        many(R.plurals.mw_starred_mail, f.total), if (f.part > 0) many(R.plurals.mw_unread_mail, f.part) else "", s(R.string.mw_no_starred), s(R.string.mw_no_starred_body),
     )
 
     private fun list(
@@ -104,7 +104,7 @@ class Faces(private val c: Context, private val now: Long = System.currentTimeMi
     // ---- The day ----
 
     fun day(f: DayFacts): Face {
-        val label = f.day.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "EEEdMMM"), locale))
+        val label = f.day.format(DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "dMMM"), locale))
         if (!f.hasAccount) return noAccount(label, R.drawable.mw_week)
         val face = face(label, R.drawable.mw_week).tap(open(WidgetOpen.day(f.day)))
         if (!f.checkedToday) {
@@ -125,48 +125,44 @@ class Faces(private val c: Context, private val now: Long = System.currentTimeMi
         return face
     }
 
-    // ---- Later ----
+    // ---- Snoozed ----
 
-    fun later(f: LaterFacts): Face {
-        val label = s(R.string.mw_later)
+    fun snoozed(f: SnoozedFacts): Face {
+        val label = s(R.string.mw_snoozed)
         if (!f.hasAccount) return noAccount(label, R.drawable.mw_clock)
-        val face = face(label, R.drawable.mw_clock)
-        val replies = if (f.reminders > 0) many(R.plurals.mw_reply_reminders, f.reminders) else ""
-        when {
-            f.snoozed > 0 -> face.title(many(R.plurals.mw_snoozed, f.snoozed))
-                .body(listOf(s(R.string.mw_next_back, time(f.nextBack)), replies).filter { it.isNotEmpty() }.joinToString("\n")).tap(open(WidgetOpen.SNOOZED))
-            f.reminders > 0 -> face.title(replies).body(s(R.string.mw_next, time(f.nextReminder))).tap(open(WidgetOpen.SENT))
-            else -> face.title(s(R.string.mw_no_snoozed)).body(s(R.string.mw_no_snoozed_body)).tap(open(WidgetOpen.SNOOZED))
-        }
+        val face = face(label, R.drawable.mw_clock).tap(open(WidgetOpen.SNOOZED))
+        if (f.snoozed > 0) face.title(many(R.plurals.mw_waiting, f.snoozed)).body(s(R.string.mw_next, time(f.nextBack)))
+        else face.title(s(R.string.mw_none)).body(s(R.string.mw_no_snoozed_body))
         return face.spoken(0)
     }
 
     // ---- To send ----
 
-    private class Line(val title: String, val about: String, val glyph: Int, val open: String)
+    /** [alone]: what to add when there is nothing else to say. [about]: the few words for a line in the list. */
+    private class Line(val title: String, val about: String, val alone: String, val glyph: Int, val open: String)
 
     fun send(f: SendFacts): Face {
         val label = s(R.string.mw_send)
         if (!f.hasAccount) return noAccount(label, R.drawable.mw_outbox)
         // The most pressing first: it is the one line left at the smallest size.
         val lines = buildList {
-            if (f.notSent > 0) add(Line(many(R.plurals.mw_not_sent, f.notSent), s(R.string.mw_not_sent_body), R.drawable.mw_alert, WidgetOpen.OUTBOX))
-            if (f.unsure > 0) add(Line(many(R.plurals.mw_unsure, f.unsure), s(R.string.mw_unsure_body), R.drawable.mw_question, WidgetOpen.OUTBOX))
-            if (f.waiting > 0) add(Line(many(R.plurals.mw_waiting, f.waiting), if (f.nextSend > 0) s(R.string.mw_next_send, time(f.nextSend)) else "", R.drawable.mw_outbox, WidgetOpen.OUTBOX))
-            if (f.drafts > 0) add(Line(many(R.plurals.mw_drafts, f.drafts), s(R.string.mw_drafts_body), R.drawable.mw_draft, WidgetOpen.DRAFTS))
+            if (f.notSent > 0) add(Line(many(R.plurals.mw_not_sent, f.notSent), "", s(R.string.mw_not_sent_body), R.drawable.mw_alert, WidgetOpen.OUTBOX))
+            if (f.unsure > 0) add(Line(many(R.plurals.mw_unsure, f.unsure), s(R.string.mw_unsure_about), s(R.string.mw_unsure_body), R.drawable.mw_question, WidgetOpen.OUTBOX))
+            if (f.waiting > 0) add(Line(many(R.plurals.mw_waiting, f.waiting), time(f.nextSend), if (f.nextSend > 0) s(R.string.mw_next, time(f.nextSend)) else "", R.drawable.mw_outbox, WidgetOpen.OUTBOX))
+            if (f.drafts > 0) add(Line(many(R.plurals.mw_drafts, f.drafts), "", s(R.string.mw_drafts_body), R.drawable.mw_draft, WidgetOpen.DRAFTS))
         }
-        val first = lines.firstOrNull() ?: return face(label, R.drawable.mw_outbox).title(s(R.string.mw_nothing_to_send)).body(s(R.string.mw_nothing_to_send_body)).tap(open(WidgetOpen.DRAFTS)).spoken(0)
-        val face = face(label, first.glyph).title(first.title).body(first.about).tap(open(first.open))
-        for (l in lines.drop(1)) face.row(Face.Row(l.title, l.about, "", l.glyph, open(l.open)))
+        val first = lines.firstOrNull() ?: return face(label, R.drawable.mw_outbox).title(s(R.string.mw_nothing)).body(s(R.string.mw_nothing_to_send_body)).tap(open(WidgetOpen.DRAFTS)).spoken(0)
+        val face = face(label, first.glyph).title(first.title).body(if (lines.size == 1) first.alone else "").tap(open(first.open))
+        for (l in lines.drop(1)) face.row(Face.Row(l.title, l.about, "", 0, open(l.open)))
         return face.spoken(0)
     }
 
     // ---- Quick start ----
 
     fun quick(hasAccount: Boolean): Face {
-        val label = s(R.string.app_name)
+        val label = s(R.string.mw_mail)
         if (!hasAccount) return noAccount(label, R.drawable.mw_pencil)
-        return face(label, R.drawable.mw_pencil).title(s(R.string.mw_new_message)).tap(open(WidgetOpen.WRITE))
+        return face(label, R.drawable.mw_pencil).title(s(R.string.mw_write)).tap(open(WidgetOpen.WRITE))
             .pad(Face.Pad(R.drawable.mw_pencil, s(R.string.mw_write), true, open(WidgetOpen.WRITE)))
             .pad(Face.Pad(R.drawable.mw_find, s(R.string.mw_find), open(WidgetOpen.FIND)))
             .pad(Face.Pad(R.drawable.mw_mail, s(R.string.mw_inbox), open(WidgetOpen.HOME)))

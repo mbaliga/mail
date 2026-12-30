@@ -15,7 +15,6 @@ object WidgetOpen {
     const val PEOPLE = "people"
     const val STARRED = "starred"
     const val SNOOZED = "snoozed"
-    const val SENT = "sent"
     const val OUTBOX = "outbox"
     const val DRAFTS = "drafts"
     const val WRITE = "write"
@@ -51,7 +50,6 @@ object WidgetOpen {
                 PEOPLE -> list("Unread from people", WidgetQueries.PEOPLE)
                 STARRED -> list("Starred", WidgetQueries.STARRED)
                 SNOOZED -> list("Snoozed", WidgetQueries.SNOOZED)
-                SENT -> list("Sent", "in:sent")
                 OUTBOX -> To.Page(Screen.Outbox)
                 DRAFTS -> To.Room(RoomEdge.BOTTOM)
                 WRITE -> To.Write

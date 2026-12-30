@@ -43,9 +43,9 @@ class FacesTest {
         val none = ListFacts(false, 0, 0, emptyList(), 0)
         for (f in listOf(
             say.unread(UnreadFacts(emptyList(), 0, 0, 0)), say.people(none, false, press), say.starred(none, true, press),
-            say.day(DayFacts(false, LocalDate.of(2026, 12, 30), listOf(0), 0, 0, false)), say.later(LaterFacts(false, 0, 0, 0, 0)), say.send(SendFacts(false, 0, 0, 0, 0, 0)), say.quick(false),
+            say.day(DayFacts(false, LocalDate.of(2026, 12, 30), listOf(0), 0, 0, false)), say.snoozed(SnoozedFacts(false, 0, 0)), say.send(SendFacts(false, 0, 0, 0, 0, 0)), say.quick(false),
         )) {
-            assertEquals("No account yet", f.title)
+            assertEquals("No account", f.title)
             assertEquals("setup", opens(f.tap))
             assertTrue(f.rows.isEmpty() && f.pads.isEmpty())
         }
@@ -60,11 +60,11 @@ class FacesTest {
         assertEquals("inbox:2", opens(f.rows[1].tap))
         assertTrue(f.asOf.startsWith("Wed "))
         assertTrue("one inbox needs no list of inboxes", say.unread(UnreadFacts(listOf(gmail), 8, 0, now)).rows.isEmpty())
-        assertEquals("Nothing unread", say.unread(UnreadFacts(listOf(gmail.copy(unread = 0)), 0, 0, now)).title)
+        assertEquals("All read", say.unread(UnreadFacts(listOf(gmail.copy(unread = 0)), 0, 0, now)).title)
     }
 
     @Test fun unreadIsHonestAboutWhatItDoesNotKnow() {
-        assertEquals("Not checked yet", say.unread(UnreadFacts(listOf(InboxFact(1, "Gmail", 0, false)), 0, 0, 0)).title)
+        assertEquals("Not checked", say.unread(UnreadFacts(listOf(InboxFact(1, "Gmail", 0, false)), 0, 0, 0)).title)
         val f = say.unread(UnreadFacts(listOf(InboxFact(1, "Gmail", 3, false), InboxFact(2, "Fastmail", 1, true)), 4, 0, now - 9 * DAY))
         assertEquals("Fastmail", f.rows.first().title)
         assertEquals("Sign in again", f.rows.first().sub)
@@ -86,7 +86,7 @@ class FacesTest {
             assertFalse("the screen reader's summary keeps names to the rows", shown.says.contains("Meera"))
         }
         val none = say.people(ListFacts(true, 0, 0, emptyList(), now), true, press)
-        assertEquals("Nothing unread", none.title)
+        assertEquals("None unread", none.title)
         assertTrue(none.pads.isEmpty())
     }
 
@@ -97,27 +97,28 @@ class FacesTest {
         assertTrue(f.label.contains("30"))
         assertEquals("day:2026-12-30", opens(f.tap))
         assertTrue(f.says.endsWith("The days before: 14, 9, 17, 12, 6, 3"))
-        assertEquals("Nothing arrived", say.day(DayFacts(true, day, listOf(0, 0), 0, now, true)).title)
+        assertEquals("None yet", say.day(DayFacts(true, day, listOf(0, 0), 0, now, true)).title)
         val old = say.day(DayFacts(true, day, listOf(5, 0), 0, now - DAY, false))
-        assertEquals("a day nobody checked is not a quiet day", "Not checked yet", old.title)
+        assertEquals("a day nobody checked is not a quiet day", "Not checked", old.title)
         assertTrue(old.body.startsWith("Last checked Tue"))
         assertTrue(old.art == null)
     }
 
-    @Test fun later() {
-        val f = say.later(LaterFacts(true, 3, now + DAY, 1, now + 2 * DAY))
-        assertEquals("3 snoozed", f.title)
-        assertTrue(f.body.startsWith("Next back Thu ") && f.body.endsWith("\n1 reply reminder"))
-        assertEquals("2 reply reminders", say.later(LaterFacts(true, 0, 0, 2, now + DAY)).title)
-        assertEquals("Nothing snoozed", say.later(LaterFacts(true, 0, 0, 0, 0)).title)
+    @Test fun snoozed() {
+        val f = say.snoozed(SnoozedFacts(true, 3, now + DAY))
+        assertEquals("3 waiting", f.title)
+        assertTrue(f.body, f.body.startsWith("Next: Thu "))
+        assertEquals("None", say.snoozed(SnoozedFacts(true, 0, 0)).title)
     }
 
     @Test fun whatDidNotGoComesFirst() {
         val f = say.send(SendFacts(true, 1, 1, 2, now + DAY, 3))
         assertEquals("1 not sent", f.title)
-        assertEquals(listOf("1 may have gone", "2 waiting", "3 drafts"), f.rows.map { it.title })
+        assertEquals(listOf("1 unsure", "2 waiting", "3 drafts"), f.rows.map { it.title })
+        assertTrue("words about the first line would read as if they were about the last", f.body.isEmpty())
         assertEquals("outbox", opens(f.tap)); assertEquals("drafts", opens(f.rows.last().tap))
-        assertEquals("Nothing to send", say.send(SendFacts(true, 0, 0, 0, 0, 0)).title)
+        assertEquals("On this phone", say.send(SendFacts(true, 0, 0, 0, 0, 3)).body)
+        assertEquals("Nothing", say.send(SendFacts(true, 0, 0, 0, 0, 0)).title)
     }
 
     @Test fun quickStart() {
