@@ -119,6 +119,7 @@ dependencies {
     implementation("com.asystemofcells:cell-shell:0.1.0")
     implementation("com.asystemofcells:crash-recovery:1.4.0")
     implementation("com.asystemofcells:feedback:0.1.0")
+    implementation("com.asystemofcells:widget-kit:0.1.0")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

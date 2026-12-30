@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.input.key.KeyEvent
+import com.asystemofcells.cellshell.RoomEdge
 import dev.aarso.mail.app.AppGraph
 import dev.aarso.mail.model.Draft
 import dev.aarso.mail.model.MailRule
@@ -148,6 +149,10 @@ class AppState(val graph: AppGraph, val scope: CoroutineScope) {
     fun home() { activate(home); home.stack.clear() }
 
     fun compose(draft: Draft) = open(Screen.Compose(draft))
+
+    /** A room asked for from outside the shell (a widget), until the shell has opened it. HOME closes them all. */
+    val askedRoom = MutableStateFlow<RoomEdge?>(null)
+    fun openRoom(edge: RoomEdge) { home(); askedRoom.value = edge }
 
     // ---- undo, for every reversible action in the app ----
 
