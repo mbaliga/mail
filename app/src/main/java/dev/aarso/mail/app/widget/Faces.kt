@@ -52,7 +52,7 @@ class Faces(private val c: Context, private val now: Long = System.currentTimeMi
         if (f.inboxes.isEmpty()) return noAccount(label, R.drawable.mw_mail)
         val face = face(label, R.drawable.mw_mail, f.checkedAt).tap(open(WidgetOpen.UNREAD))
         when {
-            f.unread > 0 -> face.title(many(R.plurals.mw_unread_mail, f.unread)).body(if (f.people > 0) many(R.plurals.mw_from_people, f.people) else s(R.string.mw_none_from_people))
+            f.unread > 0 -> face.title(many(R.plurals.mw_unread_mail, f.unread)).figure().body(if (f.people > 0) many(R.plurals.mw_from_people, f.people) else s(R.string.mw_none_from_people))
             f.checkedAt == 0L -> face.title(s(R.string.mw_not_checked)).body(s(R.string.mw_not_checked_body)).tap(open(WidgetOpen.HOME))
             else -> face.title(s(R.string.mw_nothing_unread))
         }
@@ -87,7 +87,7 @@ class Faces(private val c: Context, private val now: Long = System.currentTimeMi
         if (!f.hasAccount) return noAccount(label, glyph)
         val face = face(label, glyph, f.checkedAt).tap(open(place))
         if (f.total == 0) return face.title(none).body(noneBody).spoken(f.checkedAt)
-        face.title(title)
+        face.title(title).figure()
         if (shown) for (h in f.newest) face.row(Face.Row(h.from?.displayName() ?: s(R.string.mw_no_sender), subject(h), "", 0, open(WidgetOpen.message(h.id))))
         else face.body(part)
         face.pad(Face.Pad(if (shown) R.drawable.mw_hide else R.drawable.mw_show, s(if (shown) R.string.mw_hide else R.string.mw_show), press))
@@ -114,7 +114,7 @@ class Faces(private val c: Context, private val now: Long = System.currentTimeMi
         }
         val today = f.arrived.last()
         face.asOf(DateFormat.getTimeFormat(c).format(Date(f.checkedAt)))
-        face.title(if (today == 0) s(R.string.mw_day_none) else many(R.plurals.mw_arrived, today))
+        face.title(if (today == 0) s(R.string.mw_day_none) else many(R.plurals.mw_arrived, today)).figure()
         if (today > 0) face.body(if (f.unread > 0) many(R.plurals.mw_still_unread, f.unread) else s(R.string.mw_all_read))
         if (f.arrived.size > 1) {
             val letters = f.arrived.indices.map { f.day.minusDays((f.arrived.lastIndex - it).toLong()).dayOfWeek.getDisplayName(TextStyle.NARROW, locale) }
@@ -131,7 +131,7 @@ class Faces(private val c: Context, private val now: Long = System.currentTimeMi
         val label = s(R.string.mw_snoozed)
         if (!f.hasAccount) return noAccount(label, R.drawable.mw_clock)
         val face = face(label, R.drawable.mw_clock).tap(open(WidgetOpen.SNOOZED))
-        if (f.snoozed > 0) face.title(many(R.plurals.mw_waiting, f.snoozed)).body(s(R.string.mw_next, time(f.nextBack)))
+        if (f.snoozed > 0) face.title(many(R.plurals.mw_waiting, f.snoozed)).figure().body(s(R.string.mw_next, time(f.nextBack)))
         else face.title(s(R.string.mw_none)).body(s(R.string.mw_no_snoozed_body))
         return face.spoken(0)
     }
@@ -152,7 +152,7 @@ class Faces(private val c: Context, private val now: Long = System.currentTimeMi
             if (f.drafts > 0) add(Line(many(R.plurals.mw_drafts, f.drafts), "", s(R.string.mw_drafts_body), R.drawable.mw_draft, WidgetOpen.DRAFTS))
         }
         val first = lines.firstOrNull() ?: return face(label, R.drawable.mw_outbox).title(s(R.string.mw_nothing)).body(s(R.string.mw_nothing_to_send_body)).tap(open(WidgetOpen.DRAFTS)).spoken(0)
-        val face = face(label, first.glyph).title(first.title).body(if (lines.size == 1) first.alone else "").tap(open(first.open))
+        val face = face(label, first.glyph).title(first.title).figure().body(if (lines.size == 1) first.alone else "").tap(open(first.open))
         for (l in lines.drop(1)) face.row(Face.Row(l.title, l.about, "", 0, open(l.open)))
         return face.spoken(0)
     }
@@ -162,7 +162,7 @@ class Faces(private val c: Context, private val now: Long = System.currentTimeMi
     fun quick(hasAccount: Boolean): Face {
         val label = s(R.string.mw_mail)
         if (!hasAccount) return noAccount(label, R.drawable.mw_pencil)
-        return face(label, R.drawable.mw_pencil).title(s(R.string.mw_write)).tap(open(WidgetOpen.WRITE))
+        return face(label, R.drawable.mw_pencil).tap(open(WidgetOpen.WRITE))
             .pad(Face.Pad(R.drawable.mw_pencil, s(R.string.mw_write), true, open(WidgetOpen.WRITE)))
             .pad(Face.Pad(R.drawable.mw_find, s(R.string.mw_find), open(WidgetOpen.FIND)))
             .pad(Face.Pad(R.drawable.mw_mail, s(R.string.mw_inbox), open(WidgetOpen.HOME)))
